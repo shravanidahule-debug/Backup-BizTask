@@ -171,28 +171,6 @@ export default function GrowthAnalyticsPage({
         </div>
       )}
 
-      {permissions.canViewBusinessGrowth && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E4E1E0] bg-white px-4 py-2.5 text-[11px]" aria-live="polite">
-          <span className="font-medium text-[#52524E]">
-            Analytics source:{' '}
-            <strong className="text-[#292929]">
-              {analyticsLoading ? 'Loading from PostgreSQL...' : liveAnalytics ? 'Neon PostgreSQL' : 'Unavailable'}
-            </strong>
-          </span>
-          {analyticsError && (
-            <div className="flex items-center gap-2">
-              <span role="alert" className="text-[#8E2A2A]">{analyticsError}</span>
-              <button
-                type="button"
-                onClick={() => setAnalyticsAttempt((n) => n + 1)}
-                className="rounded-[8px] border border-[#E4E1E0] bg-[#F8F8F6] px-2.5 py-0.5 text-[11px] font-medium text-[#292929] hover:bg-[#E4E1E0]/50 cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Tabs + Date Range Filter Bar */}
       <section

@@ -127,7 +127,7 @@ export default function RolesCarousel() {
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
-                  className={`relative rounded-[8px] border px-4 py-2 font-body text-[13px] font-semibold transition-colors ${
+                  className={`relative rounded-full border px-4 py-2 font-body text-[13px] font-semibold transition-colors ${
                     isSelected
                       ? 'border-ink bg-white text-ink'
                       : 'border-line bg-white text-muted hover:border-[#C8C4C2] hover:text-ink'
