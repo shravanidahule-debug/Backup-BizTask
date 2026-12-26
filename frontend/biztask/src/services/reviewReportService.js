@@ -27,6 +27,11 @@ export const downloadReviewReport = async (token, spec) => {
     department: spec.department,
     teamId: spec.teamId,
     employeeId: spec.employeeId,
+    viewDepartment: spec.viewDepartment || 'all',
+    viewEmployeeId: spec.viewEmployeeId || 'all',
+    viewClientId: spec.viewClientId || 'all',
+    viewStatus: spec.viewStatus || 'all',
+    viewSearch: spec.viewSearch || '',
   });
   const response = await fetch(`${API_BASE_URL}/reviews/export?${params}`, {
     headers: { Authorization: `Bearer ${token}` },

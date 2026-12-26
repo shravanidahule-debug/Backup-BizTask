@@ -49,7 +49,7 @@ function ReviewsExportModalContent({
   const [department, setDepartment] = useState('all');
   const [teamId, setTeamId] = useState('all');
   const [employeeId, setEmployeeId] = useState('all');
-  const [format, setFormat] = useState('xlsx');
+  const [format, setFormat] = useState(initialCategory === 'task-reviews' ? 'pdf' : 'xlsx');
   const [error, setError] = useState('');
   const [isExporting, setIsExporting] = useState(false);
 
@@ -148,7 +148,11 @@ function ReviewsExportModalContent({
           <select
             id="rev-exp-cat"
             value={reportCategory}
-            onChange={(e) => setReportCategory(e.target.value)}
+            onChange={(e) => {
+              const nextCategory = e.target.value;
+              setReportCategory(nextCategory);
+              if (nextCategory === 'task-reviews') setFormat('pdf');
+            }}
             className="h-[38px] w-full rounded-[12px] border border-[#E4E1E0] bg-white px-3 text-[12px] text-[#292929] focus:border-[#292929] focus:outline-none"
           >
             {REPORT_CATEGORIES.map((c) => (
@@ -255,7 +259,11 @@ function ReviewsExportModalContent({
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        {reportCategory === 'task-reviews' ? (
+          <div className="rounded-[12px] border border-[#E4E1E0] bg-[#F8F8F6] px-3 py-2 text-[12px] text-[#52524E]">
+            Task Reviews exports use the standard PDF report template.
+          </div>
+        ) : <div className="grid grid-cols-2 gap-2.5">
           {[
             { id: 'xlsx', title: 'Excel (.xlsx)', subtitle: 'Spreadsheet workbook' },
             { id: 'pdf', title: 'PDF (.pdf)', subtitle: 'Printable report' },
@@ -276,7 +284,7 @@ function ReviewsExportModalContent({
               <p className="text-[10px] text-[#52524E]">{opt.subtitle}</p>
             </button>
           ))}
-        </div>
+        </div>}
 
         {error && <p className="text-[11px] text-[#8E2A2A]">{error}</p>}
 

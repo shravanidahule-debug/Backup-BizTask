@@ -39,6 +39,25 @@ function formatTimestampNow() {
   }).format(new Date());
 }
 
+function resolveTaskAssigneeEmployeeId(task, employees) {
+  const rawAssignee = task?.assignedEmployee;
+  const directId = task?.assignedEmployeeId || task?.assigneeEmployeeId || rawAssignee?.id;
+  if (directId && employees.some((employee) => String(employee.id) === String(directId))) {
+    return String(directId);
+  }
+  const assignedValue = typeof rawAssignee === 'string' ? rawAssignee.trim() : '';
+  if (!assignedValue) return '';
+  const byEmployeeId = employees.find((employee) => String(employee.id) === assignedValue);
+  if (byEmployeeId) return String(byEmployeeId.id);
+  const normalizedName = assignedValue.toLocaleLowerCase();
+  const byName = employees.find((employee) => String(employee.fullName || '').trim().toLocaleLowerCase() === normalizedName);
+  return byName ? String(byName.id) : '';
+}
+
+function isCompletedTask(task) {
+  return String(task?.status || '').trim().toLocaleLowerCase() === 'completed';
+}
+
 /**
  * Portal 03 — Team Lead My Team Module (Task 3.4).
  * Displays only employees in the Team Lead's authorized teams, factual task workload,
@@ -92,6 +111,15 @@ export default function MyTeamPage({
     [ledTeams],
   );
 
+  const teamEmployeeIds = useMemo(
+    () => new Set(employees.filter((employee) =>
+      authorizedTeamIds.has(employee.teamId) ||
+      employee.reportingManagerId === leadEmployeeId ||
+      employee.id === leadEmployeeId,
+    ).map((employee) => String(employee.id))),
+    [employees, authorizedTeamIds, leadEmployeeId],
+  );
+
   // Authorized team members enriched with live attendance & factual task counts
   const teamMembersEnriched = useMemo(() => {
     return employees
@@ -107,9 +135,9 @@ export default function MyTeamPage({
           ATTENDANCE_REFERENCE_TODAY,
           attendanceRecords,
         );
-        const empTasks = tasks.filter((t) => t.assignedEmployee === emp.fullName);
-        const activeCount = empTasks.filter((t) => t.status !== 'Completed').length;
-        const completedCount = empTasks.filter((t) => t.status === 'Completed').length;
+        const empTasks = tasks.filter((task) => resolveTaskAssigneeEmployeeId(task, employees) === String(emp.id));
+        const completedCount = empTasks.filter(isCompletedTask).length;
+        const activeCount = empTasks.length - completedCount;
         const isWorkingToday =
           att.status === 'Present' || att.status === 'WFH' || att.status === 'Half-Day';
 
@@ -119,6 +147,8 @@ export default function MyTeamPage({
           isWorkingToday,
           activeTaskCount: activeCount,
           completedTaskCount: completedCount,
+          totalAssignedTaskCount: empTasks.length,
+          taskCompletionPercent: empTasks.length > 0 ? Math.round((completedCount / empTasks.length) * 100) : 0,
         };
       });
   }, [employees, authorizedTeamIds, leadEmployeeId, attendanceRecords, tasks]);
@@ -134,8 +164,9 @@ export default function MyTeamPage({
         leadName,
         authorizedTeamIds,
         teamEmployeeNames,
+        teamEmployeeIds,
       }),
-    [tasks, leadName, authorizedTeamIds, teamEmployeeNames],
+    [tasks, leadName, authorizedTeamIds, teamEmployeeNames, teamEmployeeIds],
   );
 
   const eligibleAssignTasks = useMemo(
@@ -151,8 +182,8 @@ export default function MyTeamPage({
       (sum, m) => sum + m.activeTaskCount,
       0,
     );
-    const totalCompleted = scopedTasks.filter((t) => t.status === 'Completed').length;
-    const totalTeamTasks = scopedTasks.length;
+    const totalCompleted = teamMembersEnriched.reduce((sum, member) => sum + member.completedTaskCount, 0);
+    const totalTeamTasks = teamMembersEnriched.reduce((sum, member) => sum + member.totalAssignedTaskCount, 0);
     const completionRate =
       totalTeamTasks > 0 ? Math.round((totalCompleted / totalTeamTasks) * 100) : 0;
 
@@ -164,7 +195,7 @@ export default function MyTeamPage({
       totalCompleted,
       totalTeamTasks,
     };
-  }, [teamMembersEnriched, scopedTasks]);
+  }, [teamMembersEnriched]);
 
   const designations = useMemo(
     () => Array.from(new Set(teamMembersEnriched.map((m) => m.designation).filter(Boolean))),
@@ -459,11 +490,7 @@ export default function MyTeamPage({
       ) : viewMode === 'cards' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-[16px]">
           {filteredMembers.map((member) => {
-            const totalMemberTasks = member.activeTaskCount + member.completedTaskCount;
-            const memberRate =
-              totalMemberTasks > 0
-                ? Math.round((member.completedTaskCount / totalMemberTasks) * 100)
-                : 0;
+            const memberRate = member.taskCompletionPercent;
             return (
               <article
                 key={member.id}

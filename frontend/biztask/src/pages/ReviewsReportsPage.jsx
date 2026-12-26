@@ -310,7 +310,14 @@ export default function ReviewsReportsPage({
 
   const handleExport = async (spec) => {
     if (!apiToken) throw new Error('Sign in again to download this report.');
-    await downloadReviewReport(apiToken, spec);
+    await downloadReviewReport(apiToken, {
+      ...spec,
+      viewDepartment: departmentFilter,
+      viewEmployeeId: employeeFilter,
+      viewClientId: clientFilter,
+      viewStatus: statusFilter,
+      viewSearch: searchQuery,
+    });
     setNotice(`Downloaded ${spec.reportLabel} (${spec.startDate} to ${spec.endDate}).`);
   };
 

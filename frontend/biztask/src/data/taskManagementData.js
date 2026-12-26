@@ -201,12 +201,13 @@ export const TEAM_LEAD_KANBAN_STAGES = [
 /**
  * Resolves Team Lead's scoped tasks from the single shared `tasks` array.
  */
-export function getScopedTeamTasks(tasks = [], { leadName, authorizedTeamIds = new Set(), teamEmployeeNames = new Set() }) {
+export function getScopedTeamTasks(tasks = [], { leadName, authorizedTeamIds = new Set(), teamEmployeeNames = new Set(), teamEmployeeIds = new Set() }) {
   return tasks.filter(
     (t) =>
       t.teamLeadName === leadName ||
       (t.teamId && authorizedTeamIds.has(t.teamId)) ||
-      (t.assignedEmployee && teamEmployeeNames.has(t.assignedEmployee)),
+      (t.assignedEmployee && (teamEmployeeNames.has(t.assignedEmployee) || teamEmployeeIds.has(String(t.assignedEmployee)))) ||
+      (t.assignedEmployeeId && teamEmployeeIds.has(String(t.assignedEmployeeId))),
   );
 }
 

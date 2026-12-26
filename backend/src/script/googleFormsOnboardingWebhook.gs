@@ -8,7 +8,7 @@ function syncBizTaskOnboardingResponse(e) {
   }
   const properties = PropertiesService.getScriptProperties();
   const endpoint = properties.getProperty('BIZTASK_ONBOARDING_WEBHOOK_URL');
-  const secret = properties.getProperty('BIZTASK_ONBOARDING_WEBHOOK_SECRET');
+  const secret = String(properties.getProperty('BIZTASK_ONBOARDING_WEBHOOK_SECRET') || '').trim();
   if (!endpoint || !secret) {
     throw new Error('Set BIZTASK_ONBOARDING_WEBHOOK_URL and BIZTASK_ONBOARDING_WEBHOOK_SECRET in Script Properties.');
   }

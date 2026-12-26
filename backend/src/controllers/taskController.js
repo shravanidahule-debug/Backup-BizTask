@@ -91,6 +91,7 @@ const mapTaskRow = (row) => ({
   teamLeadId: row.teamLeadCode || row.teamLeadId,
   teamLeadName: row.teamLeadName || 'Team Lead',
   assignedEmployee: row.assignedEmployee || null,
+  assignedEmployeeId: row.assignedEmployeeId || null,
   priority: PRIORITY_TO_UI[row.priority] || 'Medium',
   status: STATUS_TO_UI[row.status] || 'Pending',
   startDate: toIsoDateOnly(row.startDate),
@@ -316,7 +317,20 @@ export const getAllTasks = async (req, res) => {
     await ensureTaskExtraColumns();
     const scope = getTaskScope(req.user);
     const result = await pool.query(
-      `SELECT task.* FROM tasks task WHERE ${scope.clause} ORDER BY task."createdAt" DESC`, scope.params,
+      `SELECT task.*, assignee.employee_code AS "assignedEmployeeId"
+       FROM tasks task
+       LEFT JOIN LATERAL (
+         SELECT employee.employee_code
+         FROM employees employee
+         WHERE employee.user_id = task."employeeId"
+            OR employee.employee_code = task."assignedEmployee"
+            OR LOWER(employee.full_name) = LOWER(task."assignedEmployee")
+         ORDER BY CASE WHEN employee.user_id = task."employeeId" THEN 0
+                       WHEN employee.employee_code = task."assignedEmployee" THEN 1 ELSE 2 END
+         LIMIT 1
+       ) assignee ON TRUE
+       WHERE ${scope.clause}
+       ORDER BY task."createdAt" DESC`, scope.params,
     );
     const tasks = result.rows.map((row) => req.user?.role === 'client' ? mapClientTaskRow(row) : mapTaskRow(row));
 
@@ -340,7 +354,19 @@ export const getTaskById = async (req, res) => {
     const lookup = String(req.params.id || '').trim();
     const scope = getTaskScope(req.user);
     const result = await pool.query(
-      `SELECT task.* FROM tasks task WHERE (task.id::text = $${scope.params.length + 1} OR task."taskId" = $${scope.params.length + 1}) AND ${scope.clause} LIMIT 1`,
+      `SELECT task.*, assignee.employee_code AS "assignedEmployeeId"
+       FROM tasks task
+       LEFT JOIN LATERAL (
+         SELECT employee.employee_code
+         FROM employees employee
+         WHERE employee.user_id = task."employeeId"
+            OR employee.employee_code = task."assignedEmployee"
+            OR LOWER(employee.full_name) = LOWER(task."assignedEmployee")
+         ORDER BY CASE WHEN employee.user_id = task."employeeId" THEN 0
+                       WHEN employee.employee_code = task."assignedEmployee" THEN 1 ELSE 2 END
+         LIMIT 1
+       ) assignee ON TRUE
+       WHERE (task.id::text = $${scope.params.length + 1} OR task."taskId" = $${scope.params.length + 1}) AND ${scope.clause} LIMIT 1`,
       [...scope.params, lookup],
     );
 
@@ -535,7 +561,10 @@ export const createTask = async (req, res) => {
         "updatedAt"
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-        NULL, $16, $17, $18, $19, $20, $21, false,
+        (SELECT employee.user_id FROM employees employee
+         WHERE employee.employee_code = $16 OR LOWER(employee.full_name) = LOWER($16)
+         ORDER BY CASE WHEN employee.employee_code = $16 THEN 0 ELSE 1 END LIMIT 1),
+        $16, $17, $18, $19, $20, $21, false,
         $22::jsonb, $23::jsonb, $24::jsonb, $25::jsonb, $26, $27, $28, $29, $30, NOW(), NOW()
       )
       RETURNING *`,
@@ -653,6 +682,8 @@ export const updateTask = async (req, res) => {
       body = {
         status: body.status,
         progress: body.progress,
+        assignedEmployee: body.assignedEmployee,
+        timeline: body.timeline,
       };
       if (submittedHistory !== undefined) {
         const currentHistory = Array.isArray(existing.reviewHistory) ? existing.reviewHistory : [];
@@ -885,6 +916,9 @@ export const updateTask = async (req, res) => {
            "teamLeadCode" = $11,
            "teamLeadName" = $12,
            "assignedEmployee" = $13,
+           "employeeId" = (SELECT employee.user_id FROM employees employee
+             WHERE employee.employee_code = $13 OR LOWER(employee.full_name) = LOWER($13)
+             ORDER BY CASE WHEN employee.employee_code = $13 THEN 0 ELSE 1 END LIMIT 1),
            priority = $14,
            status = $15,
            "startDate" = $16,

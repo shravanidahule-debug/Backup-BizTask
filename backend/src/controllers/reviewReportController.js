@@ -146,6 +146,210 @@ const fetchExportRows = async (category, filters, user) => {
   return { headers: ['Task ID', 'Title', 'Department', 'Employee', 'Client', 'Project', 'Status', 'Review History', 'Due Date'], rows: result.rows.map((task) => [task.task_id, task.title, task.department, task.employee, task.client, task.project, task.status, JSON.stringify(task.review_history || []), task.report_date]) };
 };
 
+const parseReviewDate = (value) => {
+  if (!value) return null;
+  const parsed = new Date(String(value).replace(/[\u00b7\u2022]/g, ' '));
+  if (Number.isNaN(parsed.getTime())) return null;
+  const date = parsed.toISOString().slice(0, 10);
+  const displayDate = new Intl.DateTimeFormat('en-US', {
+    month: 'short', day: '2-digit', year: 'numeric', timeZone: 'UTC',
+  }).format(parsed);
+  const displayTime = new Intl.DateTimeFormat('en-US', {
+    hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'UTC',
+  }).format(parsed);
+  return { date, display: `${displayDate} · ${displayTime}` };
+};
+
+const fetchTaskReviewRows = async (filters, user) => {
+  const { startDate, endDate, department, teamId, employeeId, viewDepartment, viewEmployeeId, viewClientId } = filters;
+  const clauses = ['COALESCE(t."isPersonal", FALSE) = FALSE'];
+  const params = [];
+  const add = (value, makeClause) => {
+    params.push(value);
+    clauses.push(makeClause(`$${params.length}`));
+  };
+  if (department && department !== 'all') add(department, (p) => `t.department = ${p}`);
+  if (teamId && teamId !== 'all') {
+    add(teamId, (p) => `(t."teamId"::text = ${p} OR EXISTS (SELECT 1 FROM employees filter_employee WHERE filter_employee.team_id=${p} AND filter_employee.full_name=t."assignedEmployee"))`);
+  }
+  if (employeeId && employeeId !== 'all') {
+    add(employeeId, (p) => `(t."assignedEmployee" = ${p} OR EXISTS (SELECT 1 FROM employees filter_employee WHERE filter_employee.employee_code=${p} AND filter_employee.full_name=t."assignedEmployee"))`);
+  }
+  if (viewDepartment && viewDepartment !== 'all') add(viewDepartment, (p) => `t.department = ${p}`);
+  if (viewEmployeeId && viewEmployeeId !== 'all') {
+    add(viewEmployeeId, (p) => `(t."assignedEmployee" = ${p} OR EXISTS (SELECT 1 FROM employees filter_employee WHERE filter_employee.employee_code=${p} AND filter_employee.full_name=t."assignedEmployee"))`);
+  }
+  if (viewClientId && viewClientId !== 'all') {
+    add(viewClientId, (p) => `(t."clientCode" = ${p} OR t."clientId"::text = ${p} OR LOWER(t."clientName") = LOWER(${p}))`);
+  }
+  if (user.role === 'team_lead') {
+    add(user.id, (p) => `EXISTS (SELECT 1 FROM employees reviewer JOIN employees target ON target.team_id=reviewer.team_id OR target.reporting_manager_id=reviewer.employee_code WHERE reviewer.user_id=${p} AND target.full_name=t."assignedEmployee")`);
+  }
+
+  const result = await pool.query(
+    `SELECT t."taskId" AS task_id, t.title, t.department, t.status, t."clientName" AS client, t."clientCode" AS client_code,
+            t."assignedEmployee" AS assignee, t."reviewHistory" AS review_history
+     FROM tasks t WHERE ${clauses.join(' AND ')} ORDER BY t."updatedAt" DESC`,
+    params,
+  );
+  const rows = result.rows.flatMap((task) => {
+    const history = Array.isArray(task.review_history) ? task.review_history : [];
+    return history.flatMap((entry) => {
+      const rawDate = entry?.timestamp || entry?.reviewedAt || entry?.date;
+      const reviewed = parseReviewDate(rawDate);
+      if (!reviewed || reviewed.date < startDate || reviewed.date > endDate) return [];
+      const row = {
+        reviewedDate: reviewed.display,
+        reviewDateSort: reviewed.date,
+        taskId: task.task_id || '',
+        title: task.title || '',
+        client: task.client || task.client_code || '—',
+        assignee: task.assignee || '—',
+        version: entry.version || entry.versionLabel || '—',
+        reviewer: entry.reviewer || '—',
+        decision: entry.decision || '—',
+        note: entry.note || '',
+        status: String(task.status || '').toLowerCase(),
+      };
+      const statusLabels = {
+        submitted: 'Submitted',
+        internal_review: 'Pending Internal Review',
+        changes_requested: 'Changes Requested',
+        client_review: 'Client Review',
+        completed: 'Completed',
+      };
+      const requestedStatus = filters.viewStatus;
+      if (requestedStatus && requestedStatus !== 'all' && (statusLabels[row.status] || task.status) !== requestedStatus) return [];
+      const search = String(filters.viewSearch || '').trim().toLowerCase();
+      if (search && ![row.reviewedDate, row.taskId, row.title, row.client, row.assignee, row.version, row.reviewer, row.decision, row.note, task.department]
+        .some((value) => String(value || '').toLowerCase().includes(search))) return [];
+      return [row];
+    });
+  });
+  rows.sort((a, b) => b.reviewDateSort.localeCompare(a.reviewDateSort) || a.taskId.localeCompare(b.taskId));
+  return rows;
+};
+
+const wrapPdfCell = (doc, value, width, fontSize = 7.5) => {
+  doc.font('Helvetica').fontSize(fontSize);
+  const lines = [];
+  for (const paragraph of String(value ?? '').split(/\r?\n/)) {
+    const words = paragraph.split(/\s+/).filter(Boolean);
+    if (!words.length) { lines.push(''); continue; }
+    let line = '';
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (doc.widthOfString(candidate) <= width) {
+        line = candidate;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      let part = '';
+      for (const character of word) {
+        if (part && doc.widthOfString(`${part}${character}`) > width) {
+          lines.push(part);
+          part = character;
+        } else part += character;
+      }
+      line = part;
+    }
+    if (line) lines.push(line);
+  }
+  return lines.length ? lines : [''];
+};
+
+const renderTaskReviewsPdf = (doc, rows, startDate, endDate) => {
+  const counts = {
+    total: rows.length,
+    approved: rows.filter((row) => ['approved', 'approved internally'].includes(row.decision.toLowerCase())).length,
+    changes: rows.filter((row) => row.decision.toLowerCase() === 'changes requested').length,
+    rejected: rows.filter((row) => row.decision.toLowerCase() === 'rejected').length,
+  };
+  const columns = [
+    { label: 'Reviewed Date', width: 80.5, key: 'reviewedDate' },
+    { label: 'Task ID', width: 44.3, key: 'taskId' },
+    { label: 'Title', width: 120.9, key: 'title' },
+    { label: 'Client', width: 80.6, key: 'client' },
+    { label: 'Assignee', width: 80.6, key: 'assignee' },
+    { label: 'Version', width: 32, key: 'version' },
+    { label: 'Reviewer', width: 104.8, key: 'reviewer' },
+    { label: 'Decision', width: 72.6, key: 'decision' },
+    { label: 'Note', width: 153.59, key: 'note' },
+  ];
+  const margin = 36;
+  const pageBottom = 565;
+  const lineHeight = 9.2;
+  const padding = 4;
+  const tableWidth = columns.reduce((sum, column) => sum + column.width, 0);
+  let y = 0;
+
+  const drawReportHeader = () => {
+    doc.font('Helvetica-Bold').fontSize(15).fillColor('#292929').text('Task Reviews Report', margin, 36, { lineBreak: false });
+    doc.font('Helvetica').fontSize(9).fillColor('#666662')
+      .text(`BizLeap Technologies · ${startDate} to ${endDate}`, margin, 55, { lineBreak: false });
+    const labels = [
+      ['Total Reviews', counts.total],
+      ['Approved', counts.approved],
+      ['Changes Requested', counts.changes],
+      ['Rejected', counts.rejected],
+    ];
+    const gap = 8;
+    const cardWidth = (tableWidth - gap * 3) / 4;
+    const cardY = 68;
+    labels.forEach(([label, count], index) => {
+      const x = margin + index * (cardWidth + gap);
+      doc.roundedRect(x, cardY, cardWidth, 23, 4).fill('#F8F8F6');
+      doc.font('Helvetica').fontSize(7.5).fillColor('#666662').text(label, x + 8, cardY + 4, { width: cardWidth - 16, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(10).fillColor('#292929').text(String(count), x + cardWidth - 22, cardY + 3, { width: 14, align: 'right', lineBreak: false });
+    });
+    y = 98;
+    drawTableHeader();
+  };
+
+  const drawTableHeader = () => {
+    doc.save().fillColor('#292929').rect(margin, y, tableWidth, 18).fill().restore();
+    let x = margin;
+    columns.forEach((column) => {
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#FFFFFF')
+        .text(column.label, x + 3, y + 5, { width: column.width - 6, height: 10, lineBreak: false, ellipsis: true });
+      x += column.width;
+    });
+    y += 18;
+  };
+
+  drawReportHeader();
+  rows.forEach((row, rowIndex) => {
+    const cellLines = columns.map((column) => wrapPdfCell(doc, row[column.key], column.width - padding * 2));
+    const totalLines = Math.max(1, ...cellLines.map((lines) => lines.length));
+    let lineOffset = 0;
+    while (lineOffset < totalLines) {
+      let pageLines = Math.floor((pageBottom - y - padding * 2) / lineHeight);
+      if (pageLines < 1) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin });
+        drawReportHeader();
+        pageLines = Math.floor((pageBottom - y - padding * 2) / lineHeight);
+      }
+      const segmentLines = Math.min(pageLines, totalLines - lineOffset);
+      const rowHeight = segmentLines * lineHeight + padding * 2;
+      if (rowIndex % 2 === 1) doc.save().fillColor('#F8F8F6').rect(margin, y, tableWidth, rowHeight).fill().restore();
+      let x = margin;
+      columns.forEach((column, columnIndex) => {
+        const visibleText = cellLines[columnIndex].slice(lineOffset, lineOffset + segmentLines).join('\n');
+        doc.font('Helvetica').fontSize(7.5).fillColor('#292929')
+          .text(visibleText, x + padding, y + padding, { width: column.width - padding * 2, lineGap: 0, paragraphGap: 0 });
+        x += column.width;
+      });
+      y += rowHeight;
+      lineOffset += segmentLines;
+      if (lineOffset < totalLines) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin });
+        drawReportHeader();
+      }
+    }
+  });
+};
+
 export const exportReviewReport = async (req, res) => {
   if (!canReview(req.user?.role)) return res.status(403).json({ success: false, message: 'Only administrators and team leads can export review reports.' });
   const { category, format, startDate, endDate, department, teamId, employeeId } = req.query;
@@ -154,7 +358,10 @@ export const exportReviewReport = async (req, res) => {
   }
   try {
     await initializeTable();
-    const report = await fetchExportRows(category, { startDate, endDate, department, teamId, employeeId }, req.user);
+    const taskReviewPdf = category === 'task-reviews' && format === 'pdf';
+    const report = taskReviewPdf
+      ? await fetchTaskReviewRows({ ...req.query, startDate, endDate, department, teamId, employeeId }, req.user)
+      : await fetchExportRows(category, { startDate, endDate, department, teamId, employeeId }, req.user);
     const filename = `${category}-report-${startDate}-to-${endDate}.${format}`;
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     if (format === 'xlsx') {
@@ -171,6 +378,11 @@ export const exportReviewReport = async (req, res) => {
     res.type('application/pdf');
     const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
     doc.pipe(res);
+    if (taskReviewPdf) {
+      renderTaskReviewsPdf(doc, report, startDate, endDate);
+      doc.end();
+      return;
+    }
     doc.fontSize(16).text(`${category.replaceAll('-', ' ')} report`, { continued: false });
     doc.moveDown(0.4).fontSize(9).text(`Date range: ${startDate} to ${endDate}  |  Records: ${report.rows.length}`);
     doc.moveDown();

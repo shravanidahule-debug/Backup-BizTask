@@ -18,7 +18,7 @@ import TaskListView from '../components/tasks/TaskListView';
 import TeamTaskAssignmentDrawer from '../components/tasks/TeamTaskAssignmentDrawer';
 import TeamTaskReassignModal from '../components/tasks/TeamTaskReassignModal';
 import TaskFormDrawer from '../components/tasks/TaskFormDrawer';
-import { createTask as createTaskApi } from '../services/taskService';
+import { createTask as createTaskApi, updateTask as updateTaskApi } from '../services/taskService';
 import {
   getScopedTeamTasks,
   PROJECTS,
@@ -247,48 +247,27 @@ export default function TeamTasksPage({
   };
 
   // Delegate unassigned task to active employee
-  const handleAssignTask = (task, employee, additionalInstructions) => {
+  const handleAssignTask = async (task, employee, additionalInstructions) => {
     if (hasPastTaskDate(task)) {
       setFeedback({ type: 'error', message: 'A task with a past start or due date cannot be assigned. Update the dates to today or later first.' });
       return;
     }
     const nowLabel = formatTimestampNow();
-    onTasksChange((prev) =>
-      prev.map((item) => {
-        if (item.id !== task.id) return item;
-        const nextInstructions = additionalInstructions
-          ? item.instructions
-            ? `${item.instructions}\nTeam Lead Note: ${additionalInstructions}`
-            : additionalInstructions
-          : item.instructions;
-        return {
-          ...item,
-          assignedEmployee: employee.fullName,
-          instructions: nextInstructions,
-          assignmentHistory: [
-            ...(item.assignmentHistory || []),
-            {
-              id: `asg-${Date.now()}`,
-              fromAssignee: null,
-              toAssignee: employee.fullName,
-              assignedBy: leadName,
-              reason: additionalInstructions || 'Initial team delegation',
-              timestamp: nowLabel,
-            },
-          ],
-          timeline: [
-            ...(item.timeline || []),
-            {
-              id: `tl-${Date.now()}`,
-              text: `${leadName} (Team Lead) assigned ${item.id} to ${employee.fullName}.`,
-              timestamp: nowLabel,
-            },
-          ],
-        };
-      }),
-    );
+    try {
+      const updated = await updateTaskApi(authToken, task.id, {
+        assignedEmployee: employee.fullName,
+        timeline: [
+          ...(task.timeline || []),
+          {
+            id: `tl-${Date.now()}`,
+            text: `${leadName} (Team Lead) assigned ${task.id} to ${employee.fullName}.${additionalInstructions ? ` Note: ${additionalInstructions}` : ''}`,
+            timestamp: nowLabel,
+          },
+        ],
+      });
+      onTasksChange((prev) => prev.map((item) => item.id === updated.id ? updated : item));
 
-    onLogActivity?.({
+      onLogActivity?.({
       module: 'Task Management',
       moduleRouteId: 'tasks',
       activityType: 'Assignment & Workflow',
@@ -298,15 +277,15 @@ export default function TeamTasksPage({
       updatedValues: { assignedEmployee: employee.fullName },
     });
 
-    setAssignDrawerState({ isOpen: false, task: null });
-    setFeedback({
-      type: 'success',
-      message: `${task.id} assigned to ${employee.fullName}.`,
-    });
+      setAssignDrawerState({ isOpen: false, task: null });
+      setFeedback({ type: 'success', message: `${task.id} assigned to ${employee.fullName}.` });
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || 'Unable to assign task.' });
+    }
   };
 
   // Reassign task without creating duplicate record
-  const handleConfirmReassign = (task, nextEmployee, reason) => {
+  const handleConfirmReassign = async (task, nextEmployee, reason) => {
     if (hasPastTaskDate(task)) {
       setFeedback({ type: 'error', message: 'A task with a past start or due date cannot be reassigned. Update the dates to today or later first.' });
       return;
@@ -314,37 +293,21 @@ export default function TeamTasksPage({
     const nowLabel = formatTimestampNow();
     const prevAssignee = task.assignedEmployee;
 
-    onTasksChange((prev) =>
-      prev.map((item) =>
-        item.id === task.id
-          ? {
-              ...item,
-              assignedEmployee: nextEmployee.fullName,
-              assignmentHistory: [
-                ...(item.assignmentHistory || []),
-                {
-                  id: `asg-${Date.now()}`,
-                  fromAssignee: prevAssignee,
-                  toAssignee: nextEmployee.fullName,
-                  assignedBy: leadName,
-                  reason,
-                  timestamp: nowLabel,
-                },
-              ],
-              timeline: [
-                ...(item.timeline || []),
-                {
-                  id: `tl-${Date.now()}`,
-                  text: `${leadName} reassigned ${item.id} from ${prevAssignee} to ${nextEmployee.fullName} (${reason}).`,
-                  timestamp: nowLabel,
-                },
-              ],
-            }
-          : item,
-      ),
-    );
+    try {
+      const updated = await updateTaskApi(authToken, task.id, {
+        assignedEmployee: nextEmployee.fullName,
+        timeline: [
+          ...(task.timeline || []),
+          {
+            id: `tl-${Date.now()}`,
+            text: `${leadName} reassigned ${task.id} from ${prevAssignee} to ${nextEmployee.fullName} (${reason}).`,
+            timestamp: nowLabel,
+          },
+        ],
+      });
+      onTasksChange((prev) => prev.map((item) => item.id === updated.id ? updated : item));
 
-    onLogActivity?.({
+      onLogActivity?.({
       module: 'Task Management',
       moduleRouteId: 'tasks',
       activityType: 'Assignment & Workflow',
@@ -355,15 +318,15 @@ export default function TeamTasksPage({
       updatedValues: { assignedEmployee: nextEmployee.fullName, reason },
     });
 
-    setReassignTarget(null);
-    setFeedback({
-      type: 'success',
-      message: `${task.id} reassigned from ${prevAssignee} to ${nextEmployee.fullName}.`,
-    });
+      setReassignTarget(null);
+      setFeedback({ type: 'success', message: `${task.id} reassigned from ${prevAssignee} to ${nextEmployee.fullName}.` });
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || 'Unable to reassign task.' });
+    }
   };
 
   // Guarded Kanban transitions preventing bypass of employee submission or approvals
-  const handleTransitionTask = (taskId, targetStage) => {
+  const handleTransitionTask = async (taskId, targetStage) => {
     const target = scopedTasks.find((t) => t.id === taskId);
     if (!target) return;
 
@@ -374,28 +337,23 @@ export default function TeamTasksPage({
     }
 
     const nowLabel = formatTimestampNow();
-    onTasksChange((prev) =>
-      prev.map((item) =>
-        item.id === taskId
-          ? {
-              ...item,
-              status: targetStage,
-              timeline: [
-                ...(item.timeline || []),
-                {
-                  id: `tl-${Date.now()}`,
-                  text: `${leadName} updated stage from ${item.status} to ${targetStage}.`,
-                  timestamp: nowLabel,
-                },
-              ],
-            }
-          : item,
-      ),
-    );
-    setFeedback({
-      type: 'success',
-      message: `${taskId} moved to ${targetStage}.`,
-    });
+    try {
+      const updated = await updateTaskApi(authToken, target.id, {
+        status: targetStage,
+        timeline: [
+          ...(target.timeline || []),
+          {
+            id: `tl-${Date.now()}`,
+            text: `${leadName} updated stage from ${target.status} to ${targetStage}.`,
+            timestamp: nowLabel,
+          },
+        ],
+      });
+      onTasksChange((prev) => prev.map((item) => item.id === updated.id ? updated : item));
+      setFeedback({ type: 'success', message: `${taskId} moved to ${targetStage}.` });
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || `Unable to update ${taskId}.` });
+    }
   };
 
   const handleCreateTask = async (formData) => {
