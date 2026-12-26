@@ -4,7 +4,6 @@ import DashboardPanel from '../components/dashboard/DashboardPanel';
 import KpiCard from '../components/dashboard/KpiCard';
 import ProgressBar from '../components/dashboard/ProgressBar';
 import StatusBadge from '../components/dashboard/StatusBadge';
-import TaskPerformanceChart from '../components/dashboard/TaskPerformanceChart';
 import TopPerformersPodiumPanel from '../components/dashboard/TopPerformersPodiumPanel';
 import {
   IconArrowRight,
@@ -30,7 +29,6 @@ import {
 import {
   calculateAttendanceSummary,
   DATE_RANGE_OPTIONS,
-  TASK_PERFORMANCE_SERIES,
   TODAY_ATTENDANCE_RECORDS,
 } from '../data/superAdminDashboardData';
 
@@ -96,7 +94,6 @@ export default function SuperAdminDashboard({
   onNavigate,
 }) {
   const [dateRange, setDateRange] = useState('30d');
-  const [chartPeriod, setChartPeriod] = useState('weekly');
   const effectiveToday = serverToday || ATTENDANCE_REFERENCE_TODAY;
 
   const firstName = user?.name?.split(' ')[0] || 'Admin';
@@ -384,14 +381,10 @@ export default function SuperAdminDashboard({
         />
       </section>
 
-      {/* 3 & 4. Task Performance + Today's Attendance */}
+      {/* 3 & 4. Top Performers Leaderboard + Today's Attendance */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-[16px]">
         <div className="lg:col-span-7 xl:col-span-8 min-w-0">
-          <TaskPerformanceChart
-            seriesMap={TASK_PERFORMANCE_SERIES}
-            period={chartPeriod}
-            onPeriodChange={setChartPeriod}
-          />
+          <TopPerformersPodiumPanel authToken={authToken} />
         </div>
 
         <div className="lg:col-span-5 xl:col-span-4 min-w-0">
@@ -663,9 +656,6 @@ export default function SuperAdminDashboard({
           </DashboardPanel>
         </div>
       </div>
-
-      {/* Top Performers Podium & Leaderboard */}
-      <TopPerformersPodiumPanel authToken={authToken} />
     </div>
   );
 }
