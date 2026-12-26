@@ -278,7 +278,9 @@ export function resolveAttendanceRecord(employee, dateStr, attendanceRecords) {
 
   const monthData = getEmployeeMonthAttendance(employee, y, m - 1);
   const dayEntry = monthData.days.find((item) => item.day === d);
-  const status = POPOVER_KEY_TO_LABEL[dayEntry?.status] || 'Not Checked In';
+  const status = dow === 6 && dayEntry?.status === 'weekly_off'
+    ? 'Unrecorded'
+    : POPOVER_KEY_TO_LABEL[dayEntry?.status] || 'Not Checked In';
   const isWork = status === 'Present' || status === 'WFH' || status === 'Half-Day';
 
   return {
@@ -315,10 +317,14 @@ export function getSyncedEmployeeMonthData(employee, year, monthIndex, attendanc
     const dateStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(entry.day).padStart(2, '0')}`;
     const override = attendanceRecords[`${employee.id}_${dateStr}`];
     const weekday = new Date(Date.UTC(year, monthIndex, entry.day)).getUTCDay();
-    if (weekday === 0 || (weekday === 6 && override?.status === 'Weekly Off')) {
-      return { ...entry, recordStatus: POPOVER_KEY_TO_LABEL[entry.status] || 'Unrecorded' };
+    if (weekday === 0) {
+      return { ...entry, status: 'weekly_off', recordStatus: 'Weekly Off' };
+    }
+    if (weekday === 6 && entry.status === 'weekly_off' && !override) {
+      return { ...entry, status: 'unrecorded', recordStatus: 'Unrecorded' };
     }
     if (override) {
+      if (weekday === 6 && override.status === 'Weekly Off') return { ...entry, status: 'unrecorded', recordStatus: 'Unrecorded' };
       return {
         ...entry,
         status: LABEL_TO_POPOVER_KEY[override.status] || entry.status,

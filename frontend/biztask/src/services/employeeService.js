@@ -94,3 +94,21 @@ export const updateEmployeeRole = async (token, employeeId, role) => {
   }
   return data.employee;
 };
+
+export const updatePortalAccountStatus = async (token, userId, status) => {
+  const response = await fetch(`${API_BASE_URL}/employees/accounts/${encodeURIComponent(userId)}/status`, {
+    method: 'PATCH', headers: buildAuthHeaders(token, true), body: JSON.stringify({ status }),
+  });
+  const data = await parseJsonSafe(response);
+  if (!response.ok || !data.success) throw new Error(data.message || 'Unable to update account status.');
+  return data.account;
+};
+
+export const resetPortalAccountPassword = async (token, userId) => {
+  const response = await fetch(`${API_BASE_URL}/employees/accounts/${encodeURIComponent(userId)}/reset-password`, {
+    method: 'POST', headers: buildAuthHeaders(token, true), body: JSON.stringify({}),
+  });
+  const data = await parseJsonSafe(response);
+  if (!response.ok || !data.success) throw new Error(data.message || 'Unable to reset account password.');
+  return data;
+};

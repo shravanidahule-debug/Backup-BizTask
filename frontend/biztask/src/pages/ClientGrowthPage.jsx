@@ -49,7 +49,7 @@ export default function ClientGrowthPage({
     let cancelled = false;
     setAnalyticsLoading(true);
     setAnalyticsError('');
-    fetchGrowthAnalytics(apiToken).then((result) => {
+    fetchGrowthAnalytics(apiToken, period).then((result) => {
       if (!cancelled) setApiAnalytics(result);
     }).catch((err) => {
       if (!cancelled) {
@@ -60,11 +60,14 @@ export default function ClientGrowthPage({
       if (!cancelled) setAnalyticsLoading(false);
     });
     return () => { cancelled = true; };
-  }, [apiToken, attempt]);
+  }, [apiToken, attempt, period]);
 
   const recordedMetrics = useMemo(
-    () => clientMetrics.filter((m) => m.clientId === clientId),
-    [clientMetrics, clientId],
+    () => {
+      const startDate = apiAnalytics?.summary?.startDate || '';
+      return clientMetrics.filter((metric) => metric.clientId === clientId && (!metric.currentEnd || metric.currentEnd >= startDate));
+    },
+    [clientMetrics, clientId, apiAnalytics],
   );
   const liveProjects = apiAnalytics?.projects || [];
   const liveSummary = apiAnalytics?.summary;

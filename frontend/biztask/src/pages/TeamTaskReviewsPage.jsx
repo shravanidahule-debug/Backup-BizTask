@@ -14,7 +14,7 @@ import {
 import SubmissionDetailsDrawer from '../components/reviews/SubmissionDetailsDrawer';
 import TaskReviewsView from '../components/reviews/TaskReviewsView';
 import { updateTask } from '../services/taskService';
-import { ATTENDANCE_REFERENCE_TODAY } from '../data/attendanceData';
+import { getTodayDateStr } from '../utils/dateTime';
 import {
   applyTaskReviewDecision,
   getAuthorizedTeamReviews,
@@ -209,15 +209,15 @@ export default function TeamTaskReviewsPage({
       if (clientFilter !== 'all' && rev.clientId !== clientFilter) return false;
       if (employeeFilter !== 'all' && rev.employeeName !== employeeFilter) return false;
 
-      if (dateFilter === 'today' && rev.submittedDate !== ATTENDANCE_REFERENCE_TODAY) {
+      if (dateFilter === 'today' && rev.submittedDate !== getTodayDateStr()) {
         return false;
       }
       if (dateFilter === '7d') {
-        const diff = getDaysBetween(rev.submittedDate, ATTENDANCE_REFERENCE_TODAY);
+        const diff = getDaysBetween(rev.submittedDate, getTodayDateStr());
         if (diff < 0 || diff > 7) return false;
       }
       if (dateFilter === '30d') {
-        const diff = getDaysBetween(rev.submittedDate, ATTENDANCE_REFERENCE_TODAY);
+        const diff = getDaysBetween(rev.submittedDate, getTodayDateStr());
         if (diff < 0 || diff > 30) return false;
       }
 
@@ -308,8 +308,8 @@ export default function TeamTaskReviewsPage({
     }
 
     try {
-      if (apiToken) await updateTask(apiToken, task.id, result.updatedTask);
-      onTasksChange((prev) => prev.map((t) => (t.id === task.id ? result.updatedTask : t)));
+      const savedTask = apiToken ? await updateTask(apiToken, task.id, result.updatedTask) : result.updatedTask;
+      onTasksChange((prev) => prev.map((t) => (t.id === task.id ? savedTask : t)));
     } catch (error) {
       setFeedbackBanner({ type: 'error', message: error.message || 'Failed to save task review.' });
       return;

@@ -298,6 +298,7 @@ export default function ClientManagementPage({
     const newClient = {
       id: `cli-${Date.now()}`,
       clientCode: `CL-${nextNum}`,
+      onboardingRequestId: req.id,
       companyName: req.companyName,
       initials: buildCompanyInitials(req.companyName),
       primaryContact: req.contactPerson,
@@ -307,15 +308,15 @@ export default function ClientManagementPage({
       website: req.website || '',
       services: req.requestedServices,
       assignedTeamId: matchingTeam?.id || '',
-      onboardingDate: '2026-12-18',
+      onboardingDate: new Date().toISOString().slice(0, 10),
       status: 'Active',
       notes: req.notes || 'Approved from Google Forms onboarding queue.',
       activities: [
         {
           id: `ca-${Date.now()}`,
           type: 'Onboarding Approved',
-          text: `Approved from ${req.source}. Portal access will be provisioned shortly.`,
-          timestamp: 'Just now',
+          text: `Approved from ${req.source}. Portal access is being provisioned.`,
+          timestamp: new Date().toISOString(),
         },
       ],
     };

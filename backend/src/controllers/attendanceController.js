@@ -157,6 +157,8 @@ const resolveEmployeeContext = async (userId) => {
 };
 
 const mapAttendanceRow = (row) => {
+  const attendanceDate = toDateOnly(row.attendance_date);
+  const weekday = new Date(`${attendanceDate}T00:00:00Z`).getUTCDay();
   const hasSelfie = Boolean(row.selfie_id);
   const expiresMs = row.selfie_expires_at ? new Date(row.selfie_expires_at).getTime() : 0;
   const isExpired = hasSelfie && expiresMs > 0 && expiresMs <= Date.now();
@@ -177,9 +179,9 @@ const mapAttendanceRow = (row) => {
   return {
     id: row.id,
     employeeId: row.employee_code,
-    date: toDateOnly(row.attendance_date),
+    date: attendanceDate,
     workMode: row.work_mode,
-    status: row.status,
+    status: weekday === 0 ? 'Weekly Off' : weekday === 6 && row.status === 'Weekly Off' ? 'Not Checked In' : row.status,
     checkIn: row.check_in_time || null,
     checkOut: row.check_out_time || null,
     checkInAt: row.check_in_at ? new Date(row.check_in_at).toISOString() : null,
@@ -284,6 +286,9 @@ export const checkIn = async (req, res) => {
 
     const now = new Date();
     const serverDate = getServerDateStr(now);
+    if (new Date(`${serverDate}T00:00:00Z`).getUTCDay() === 0) {
+      return res.status(403).json({ success: false, message: 'Sunday is the weekly off day. Check-in is unavailable.' });
+    }
     const serverTime = getServerHHMM(now);
     const workMode = req.body?.workMode === 'WFH' ? 'WFH' : 'Present';
     const lat = parseCoordinate(req.body?.lat);
@@ -438,6 +443,9 @@ export const checkOut = async (req, res) => {
 
     const now = new Date();
     const serverDate = getServerDateStr(now);
+    if (new Date(`${serverDate}T00:00:00Z`).getUTCDay() === 0) {
+      return res.status(403).json({ success: false, message: 'Sunday is the weekly off day. Check-out is unavailable.' });
+    }
     const serverTime = getServerHHMM(now);
 
     const existingRes = await pool.query(

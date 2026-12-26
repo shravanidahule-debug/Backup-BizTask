@@ -1,3 +1,5 @@
+import { getTodayDateStr } from '../utils/dateTime';
+
 /**
  * Realistic mock data, workflow transition rules, and frontend permission helpers
  * for Task 1.3 — Super Admin Task Management Module.
@@ -42,8 +44,6 @@ export const CLIENTS = [
   { id: 'cli-3', name: 'Harbor Health' },
   { id: 'cli-4', name: 'Apex FinServe' },
 ];
-
-import { getTodayDateStr } from '../utils/dateTime';
 
 export const PROJECTS = [
   { id: 'prj-1', name: 'Q4 Brand Campaign Rollout', clientId: 'cli-1', clientName: 'Northstar Retail' },
@@ -129,7 +129,7 @@ export function canPerformTaskAction(role, action) {
   return false;
 }
 
-export function isTaskOverdue(task, referenceDate = MOCK_REFERENCE_TODAY) {
+export function isTaskOverdue(task, referenceDate = getTodayDateStr()) {
   if (!task || !task.dueDate) return false;
   const status = String(task.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
   if (status !== 'pending' && status !== 'in progress') return false;

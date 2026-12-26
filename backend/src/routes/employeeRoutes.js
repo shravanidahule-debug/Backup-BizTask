@@ -6,6 +6,8 @@ import {
   updateEmployee,
   updateEmployeeStatus,
   updateEmployeeRole,
+  updatePortalUserStatus,
+  resetPortalUserPassword,
 } from '../controllers/employeeController.js';
 import {
   verifyToken,
@@ -22,6 +24,8 @@ router.get('/', (req, res, next) => {
 }, listEmployees);
 router.post('/', requireAdminOrSuperAdmin, createEmployee);
 router.post('/:id/resend-invite', requireAdminOrSuperAdmin, resendEmployeeInvite);
+router.patch('/accounts/:userId/status', requireAdminOrSuperAdmin, updatePortalUserStatus);
+router.post('/accounts/:userId/reset-password', requireAdminOrSuperAdmin, resetPortalUserPassword);
 router.patch('/:id', requireAdminOrSuperAdmin, updateEmployee);
 router.patch('/:id/status', requireAdminOrSuperAdmin, updateEmployeeStatus);
 router.patch('/:id/role', requireAdminOrSuperAdmin, updateEmployeeRole);

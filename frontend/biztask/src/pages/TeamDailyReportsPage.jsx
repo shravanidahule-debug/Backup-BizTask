@@ -12,10 +12,9 @@ import {
 import DailyReportDetailsDrawer from '../components/reviews/DailyReportDetailsDrawer';
 import DailyReportsView from '../components/reviews/DailyReportsView';
 import EmployeeDailyReportPage from './EmployeeDailyReportPage';
-import { ATTENDANCE_REFERENCE_TODAY } from '../data/attendanceData';
 import { fetchDailyReportReviews, saveDailyReportReview } from '../services/reviewReportService';
+import { getTodayDateStr } from '../utils/dateTime';
 import {
-  buildDailyWorkReports,
   DAILY_REPORT_STATUSES,
 } from '../data/reviewsReportsData';
 
@@ -59,7 +58,7 @@ export default function TeamDailyReportsPage({
   const userTeamId = user?.teamId;
   const leadName = user?.name || 'Team Lead';
 
-  const [reportDate, setReportDate] = useState(ATTENDANCE_REFERENCE_TODAY);
+  const [reportDate, setReportDate] = useState(getTodayDateStr());
   const [dateRange, setDateRange] = useState('selected'); // 'selected' | '7d' | '30d'
   const [searchQuery, setSearchQuery] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('all');
@@ -110,23 +109,25 @@ export default function TeamDailyReportsPage({
   );
 
   const scopedReports = useMemo(() => {
+    const memberIds = new Set(teamMembers.map((employee) => employee.id));
     const targetDates =
       dateRange === 'selected'
         ? [reportDate]
         : shiftWorkingDates(reportDate, dateRange === '7d' ? 7 : 30);
-
-    const rows = [];
-    targetDates.forEach((dt) => {
-      const built = buildDailyWorkReports({
-        employees: teamMembers,
-        tasks,
-        attendanceRecords,
-        reportDate: dt,
-      });
-      rows.push(...built);
-    });
-    return rows;
-  }, [dateRange, reportDate, teamMembers, tasks, attendanceRecords]);
+    const allowedDates = new Set(targetDates);
+    return Object.values(submittedReportsByKey)
+      .filter((report) => memberIds.has(report.employeeId) && allowedDates.has(report.reportDate))
+      .map((report) => ({
+        ...report,
+        id: report.id,
+        reportStatus: report.status || report.reportStatus || 'Submitted',
+        submissionTime: report.submittedAt?.slice(11, 16) || '',
+        completedTaskCount: (report.completedTasks || []).length,
+        relatedTasks: report.completedTasks || [],
+        leadNotes: effectiveReviewMap[report.id]?.note || '',
+      }))
+      .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+  }, [dateRange, reportDate, teamMembers, submittedReportsByKey, effectiveReviewMap]);
 
   const summaryMetrics = useMemo(() => {
     const expected = scopedReports.length;
@@ -158,7 +159,7 @@ export default function TeamDailyReportsPage({
     employeeFilter !== 'all',
     statusFilter !== 'all',
     dateRange !== 'selected',
-    reportDate !== ATTENDANCE_REFERENCE_TODAY,
+    reportDate !== getTodayDateStr(),
   ].filter(Boolean).length;
 
   const hasActiveFilters = searchQuery.trim() !== '' || activeFilterCount > 0;
@@ -168,7 +169,7 @@ export default function TeamDailyReportsPage({
     setEmployeeFilter('all');
     setStatusFilter('all');
     setDateRange('selected');
-    setReportDate(ATTENDANCE_REFERENCE_TODAY);
+    setReportDate(getTodayDateStr());
   };
 
   const handleSaveReviewNote = async (reportId, noteText) => {
@@ -375,8 +376,8 @@ export default function TeamDailyReportsPage({
               id="tl-dr-date"
               type="date"
               value={reportDate}
-              max={ATTENDANCE_REFERENCE_TODAY}
-              onChange={(e) => setReportDate(e.target.value || ATTENDANCE_REFERENCE_TODAY)}
+              max={getTodayDateStr()}
+              onChange={(e) => setReportDate(e.target.value || getTodayDateStr())}
               className="h-[34px] rounded-[14px] border border-[#E4E1E0] bg-[#F8F8F6] px-3 text-[12px] font-medium text-[#292929]"
             />
           </div>

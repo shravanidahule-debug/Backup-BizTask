@@ -207,6 +207,20 @@ export const saveTeam = async (req, res) => {
     await client.query('BEGIN');
 
     const teamId = String(req.params.id || req.body?.id || '').trim() || `TM-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+    if (memberIds.length > 0) {
+      const members = await client.query(
+        `SELECT employee_code, team_id FROM employees WHERE employee_code = ANY($1::text[]) FOR UPDATE`,
+        [memberIds],
+      );
+      if (members.rowCount !== memberIds.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'One or more selected team members could not be found.' });
+      }
+      if (members.rows.some((member) => member.team_id && member.team_id !== teamId)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, message: 'A selected employee already belongs to another team.' });
+      }
+    }
     let teamLeadName = String(req.body?.teamLeadName || '').trim() || 'Leadership';
     if (teamLeadId) {
       const leadRow = await client.query(

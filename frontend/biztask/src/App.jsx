@@ -58,14 +58,14 @@ import {
   changeUserPassword,
   setupAccountPassword,
 } from './services/authService';
-import { createEmployee as createEmployeeApi, fetchEmployees, resendEmployeeInvite as resendEmployeeInviteApi } from './services/employeeService';
+import { createEmployee as createEmployeeApi, fetchEmployees, resendEmployeeInvite as resendEmployeeInviteApi, resetPortalAccountPassword, updatePortalAccountStatus } from './services/employeeService';
 import { fetchClientRecords, saveClientRecord } from './services/clientService';
 import {
   fetchAdminClientWorkRequests,
   fetchClientWorkRequests,
   fetchScopedClientWorkRequests,
 } from './services/clientWorkRequestService';
-import { fetchLeads } from './services/leadService';
+import { fetchLeads, sendLeadOnboardingInvitation } from './services/leadService';
 import { fetchMeetings } from './services/meetingService';
 import { fetchContentItems } from './services/contentService';
 import { fetchAuthorizedAttendance, fetchMyAttendance } from './services/attendanceService';
@@ -252,6 +252,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
         const [settings, page, unread] = await Promise.all([fetchMySettings(token), fetchNotifications(token), fetchUnreadNotificationCount(token)]);
         if (cancelled) return;
         setApiSettings(settings);
+        if (settings.organization) setOrganizationSettings(settings.organization);
         setApiNotifications(page.notifications.map(mapNotification));
         setNotificationUnreadCount(unread);
         setSettingsApiError('');
@@ -610,7 +611,10 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
   const [sharedEmployeeDailyReports, setSharedEmployeeDailyReports] = useState({});
   useEffect(() => {
     const token = backendSession?.token;
-    if (!token || ![PORTAL_ROLES.SUPER_ADMIN, PORTAL_ROLES.ADMIN, PORTAL_ROLES.TEAM_LEAD].includes(activeRole)) return undefined;
+    if (!token || ![PORTAL_ROLES.SUPER_ADMIN, PORTAL_ROLES.ADMIN, PORTAL_ROLES.TEAM_LEAD].includes(activeRole)) {
+      setSharedEmployeeDailyReports({});
+      return undefined;
+    }
     let cancelled = false;
     fetchAllDailyReports(token)
       .then((reports) => {
@@ -619,13 +623,13 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
         reports.forEach((rep) => {
           nextMap[`${rep.employeeId}_${rep.reportDate}`] = {
             ...rep,
-            submissionTime: rep.submittedAt ? rep.submittedAt.slice(11, 16) : '18:00',
+            submissionTime: rep.submittedAt ? rep.submittedAt.slice(11, 16) : '',
             reportStatus: rep.status || 'Submitted',
           };
         });
         setSharedEmployeeDailyReports(nextMap);
       })
-      .catch(() => { });
+      .catch(() => { if (!cancelled) setSharedEmployeeDailyReports({}); });
     return () => {
       cancelled = true;
     };
@@ -708,7 +712,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
               reports.forEach((rep) => {
                 nextMap[`${rep.employeeId}_${rep.reportDate}`] = {
                   ...rep,
-                  submissionTime: rep.submittedAt ? rep.submittedAt.slice(11, 16) : '18:00',
+                  submissionTime: rep.submittedAt ? rep.submittedAt.slice(11, 16) : '',
                   reportStatus: rep.status || 'Submitted',
                 };
               });
@@ -913,89 +917,25 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
         return { type: 'error', message: error.message || 'Invitation email could not be sent.' };
       }
     }
-    return handleUserAccountActionMock({ type, account });
-  };
-
-  const handleUserAccountActionMock = ({ type, account }) => {
-    if (!account || isProtectedPortalAccount(account)) {
-      return {
-        type: 'error',
-        message:
-          'Protected Super Admin and Admin accounts cannot be modified, deactivated, or reset from this panel.',
-      };
-    }
-
-    if (type === 'reset-password') {
-      setSharedUserAccounts((prev) =>
-        prev.map((acc) =>
-          acc.id === account.id
-            ? {
-              ...acc,
-              accountStatus: 'Password Change Required',
-              mustChangePassword: true,
-              lastPasswordResetAt: 'Just now (Dec 18, 2026)',
-              invitationState:
-                'Password reset sent (password change required on next sign-in)',
-            }
-            : acc,
-        ),
-      );
-      appendDemoActivity({
-        module: 'Settings & Authorization',
-        moduleRouteId: 'settings',
-        activityType: 'Security & Access',
-        actionDescription: `Initiated password reset for ${account.fullName} (${account.id}); password change required on next sign-in.`,
-        relatedEntityId: account.id,
-        outcome: 'Warning',
-        updatedValues: { accountStatus: 'Password Change Required' },
-      });
-      return `Password reset workflow queued for ${account.email}. Status set to "Password Change Required".`;
-    }
-
-    if (type === 'toggle-status') {
-      const nextIsInactive = account.accountStatus !== 'Inactive';
-      const nextAccountStatus = nextIsInactive
-        ? 'Inactive'
-        : account.mustChangePassword
-          ? 'Password Change Required'
-          : 'Active';
-      const nextEntityStatus = nextIsInactive ? 'Inactive' : 'Active';
-
-      setSharedUserAccounts((prev) =>
-        prev.map((acc) =>
-          acc.id === account.id ? { ...acc, accountStatus: nextAccountStatus } : acc,
-        ),
-      );
-
-      if (account.linkedEmployeeId) {
-        setSharedEmployees((prev) =>
-          prev.map((emp) =>
-            emp.id === account.linkedEmployeeId ? { ...emp, status: nextEntityStatus } : emp,
-          ),
-        );
+    if (!backendSession?.token) return { type: 'error', message: 'Sign in to update account access.' };
+    try {
+      if (type === 'reset-password') {
+        const response = await resetPortalAccountPassword(backendSession.token, account.id);
+        setSharedUserAccounts((prev) => prev.map((item) => item.id === account.id ? { ...item, accountStatus: 'Password Change Required', mustChangePassword: true } : item));
+        return { type: 'success', message: response.message || `Password setup link sent to ${account.email}.` };
       }
-      if (account.linkedClientId) {
-        setSharedClients((prev) =>
-          prev.map((cli) =>
-            cli.id === account.linkedClientId ? { ...cli, status: nextEntityStatus } : cli,
-          ),
-        );
+      if (type === 'toggle-status') {
+        const status = account.accountStatus === 'Inactive' ? 'Active' : 'Inactive';
+        const updated = await updatePortalAccountStatus(backendSession.token, account.id, status);
+        setSharedUserAccounts((prev) => prev.map((item) => item.id === account.id ? { ...item, accountStatus: updated.accountStatus } : item));
+        if (account.linkedEmployeeId) setSharedEmployees((prev) => prev.map((employee) => employee.id === account.linkedEmployeeId ? { ...employee, status } : employee));
+        if (account.linkedClientId) setSharedClients((prev) => prev.map((client) => client.id === account.linkedClientId ? { ...client, status } : client));
+        return { type: 'success', message: `Account ${account.id} updated to ${status}.` };
       }
-
-      appendDemoActivity({
-        module: 'Settings & Authorization',
-        moduleRouteId: 'settings',
-        activityType: 'Account & Role',
-        actionDescription: `Changed account status for ${account.fullName} (${account.id}) to ${nextAccountStatus}.`,
-        relatedEntityId: account.id,
-        outcome: nextIsInactive ? 'Warning' : 'Updated',
-        previousValues: { accountStatus: account.accountStatus },
-        updatedValues: { accountStatus: nextAccountStatus },
-      });
-      return `Account ${account.id} updated to ${nextAccountStatus} across linked directories.`;
+      return { type: 'error', message: 'Unsupported account action.' };
+    } catch (error) {
+      return { type: 'error', message: error.message || 'Account action failed.' };
     }
-
-    return null;
   };
 
   const appendDemoActivity = () => { };
@@ -1956,6 +1896,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
             workRequests={sharedWorkRequests}
             meetings={sharedMeetings}
             attendanceRecords={sharedAttendanceRecords}
+            submittedReportsByKey={sharedEmployeeDailyReports}
             onAttendanceRecordsChange={setSharedAttendanceRecords}
             searchQuery={searchQuery}
             onClearSearch={() => setSearchQuery('')}
@@ -2105,6 +2046,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
             tasks={sharedTasks}
             clients={sharedClients}
             attendanceRecords={sharedAttendanceRecords}
+            submittedReportsByKey={sharedEmployeeDailyReports}
             clientMetrics={sharedClientMetrics}
             onOpenTeamTask={(taskId) => navigateTo('tasks', { openTaskId: taskId })}
             onLogActivity={appendDemoActivity}
@@ -2328,6 +2270,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
           onEmployeesChange={handleEmployeesSync}
           teams={sharedTeams}
           sharedTasks={sharedTasks}
+          submittedReportsByKey={sharedEmployeeDailyReports}
         />
       ) : !isProfileView && activeItem.id === 'teams' ? (
         <TeamManagementPage
@@ -2371,45 +2314,24 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
           apiToken={backendSession?.token}
           leadsLoadError={leadsLoadError}
           onQueueOnboardingRequest={async (lead) => {
-            const nextNum =
-              sharedOnboardingRequests.reduce((max, r) => {
-                const parsed = Number(String(r.id).replace('ONB-', ''));
-                return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
-              }, 303) + 1;
-            const request = {
-              id: `ONB-${nextNum}`,
-              leadId: lead.id,
-              companyName: lead.companyName,
-              contactPerson: lead.contactPerson,
-              email: lead.email,
-              phone: lead.phone,
-              industry: lead.industry || 'Retail & E-Commerce',
-              requestedServices: lead.services,
-              website: lead.website || '',
-              submittedDate: getTodayDateStr(),
-              approvalStatus: 'Pending',
-              source: `Sales Pipeline · Converted Lead ${lead.id}`,
-              notes: lead.notes || 'Converted from Sales Pipeline; pending Admin approval.',
-              rejectionReason: '',
-            };
-            if (backendSession?.token) await saveClientRecord(backendSession.token, 'onboarding', request);
-            setSharedOnboardingRequests((prev) => [request, ...prev]);
+            if (!backendSession?.token) throw new Error('Sign in to send the onboarding invitation.');
+            const invitation = await sendLeadOnboardingInvitation(backendSession.token, lead.id);
             appendDemoActivity({
               module: 'Sales Pipeline',
               moduleRouteId: 'sales-pipeline',
               activityType: 'Approval & Decision',
-              actionDescription: `Converted lead ${lead.companyName} (${lead.id}) and queued Onboarding Request ONB-${nextNum}.`,
-              relatedEntityId: `ONB-${nextNum}`,
+              actionDescription: `Converted lead ${lead.companyName} (${lead.id}) and sent its Google Forms onboarding invitation.`,
+              relatedEntityId: lead.id,
               outcome: 'Success',
               previousValues: { stage: lead.stage },
-              updatedValues: { stage: 'Converted', onboardingStatus: 'Pending Approval' },
+              updatedValues: { stage: 'Converted', onboardingStatus: 'Invitation Sent; Form Pending' },
             });
-            return request;
+            return { id: '', invitation };
           }}
           onNavigateClientOnboarding={async () => {
             setOnboardingInviteFeedback({
               type: 'success',
-              message: 'Invitation request was accepted by the email service. Delivery is not yet confirmed.',
+              message: 'Onboarding invitation sent. The request will appear after the Google Form is submitted.',
             });
             navigateTo('clients', { initialTab: 'onboarding' });
           }}
@@ -2467,6 +2389,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
           clients={sharedClients}
           attendanceRecords={sharedAttendanceRecords}
           currentUser={currentUser}
+          submittedReportsByKey={sharedEmployeeDailyReports}
           onTasksChange={setSharedTasks}
           apiToken={backendSession?.token || ''}
         />
@@ -2569,8 +2492,10 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
               outcome: 'Success',
             });
           }}
-          onSaveOrganization={(nextOrg) => {
-            setOrganizationSettings(nextOrg);
+          onSaveOrganization={async (nextOrg) => {
+            const saved = await saveSettings({ organization: nextOrg });
+            if (!saved?.organization) throw new Error('Organization settings were not saved.');
+            setOrganizationSettings(saved.organization);
             appendDemoActivity({
               module: 'Settings & Authorization',
               moduleRouteId: 'settings',
@@ -2579,6 +2504,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
               relatedEntityId: 'ORG-BIZTASK',
               outcome: 'Success',
             });
+            return saved;
           }}
           onToggleNotificationPreference={(prefId, channel) => {
             if (backendSession?.token) {

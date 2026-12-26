@@ -15,7 +15,7 @@ export default function OrganizationSettingsPanel({
   const [errors, setErrors] = useState({});
   const [notice, setNotice] = useState(null);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!canEdit) return;
     const validationErrors = validateOrganizationForm(form);
@@ -24,15 +24,21 @@ export default function OrganizationSettingsPanel({
       return;
     }
 
-    onSaveOrganization({
-      organizationName: form.organizationName.trim(),
-      contactEmail: form.contactEmail.trim(),
-      contactPhone: form.contactPhone.trim(),
-      website: form.website.trim(),
-      address: form.address.trim(),
-    });
-    setErrors({});
-    setNotice('Organization details updated in this preview.');
+    try {
+      const saved = await onSaveOrganization({
+        organizationName: form.organizationName.trim(),
+        contactEmail: form.contactEmail.trim(),
+        contactPhone: form.contactPhone.trim(),
+        website: form.website.trim(),
+        address: form.address.trim(),
+      });
+      if (!saved) throw new Error('Organization details were not saved.');
+      setForm(saved.organization || form);
+      setErrors({});
+      setNotice('Organization details saved.');
+    } catch (error) {
+      setNotice(error.message || 'Unable to save organization details.');
+    }
   };
 
   return (

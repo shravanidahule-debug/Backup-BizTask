@@ -326,26 +326,30 @@ export function buildBusinessTrendSeries({
   metricId = 'payments',
   rangeId = 'quarter',
 }) {
-  const buckets =
-    rangeId === 'month'
-      ? [
-          { label: 'Wk 1', start: '2026-12-01', end: '2026-12-07' },
-          { label: 'Wk 2', start: '2026-12-08', end: '2026-12-14' },
-          { label: 'Wk 3', start: '2026-12-15', end: '2026-12-21' },
-          { label: 'Wk 4', start: '2026-12-22', end: '2026-12-31' },
-        ]
-      : rangeId === 'year'
-        ? [
-            { label: 'Q1', start: '2026-01-01', end: '2026-03-31' },
-            { label: 'Q2', start: '2026-04-01', end: '2026-06-30' },
-            { label: 'Q3', start: '2026-07-01', end: '2026-09-30' },
-            { label: 'Q4', start: '2026-10-01', end: '2026-12-31' },
-          ]
-        : [
-            { label: 'Oct 2026', start: '2026-10-01', end: '2026-10-31' },
-            { label: 'Nov 2026', start: '2026-11-01', end: '2026-11-30' },
-            { label: 'Dec 2026', start: '2026-12-01', end: '2026-12-31' },
-          ];
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const key = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  let buckets;
+  if (rangeId === 'month') {
+    const last = new Date(year, month + 1, 0).getDate();
+    buckets = Array.from({ length: Math.ceil(last / 7) }, (_, index) => {
+      const first = index * 7 + 1;
+      const end = Math.min(last, first + 6);
+      return { label: `Wk ${index + 1}`, start: key(new Date(year, month, first)), end: key(new Date(year, month, end)) };
+    });
+  } else if (rangeId === 'year') {
+    buckets = Array.from({ length: 4 }, (_, index) => {
+      const firstMonth = index * 3;
+      return { label: `Q${index + 1}`, start: key(new Date(year, firstMonth, 1)), end: key(new Date(year, firstMonth + 3, 0)) };
+    });
+  } else {
+    buckets = Array.from({ length: 3 }, (_, index) => {
+      const offset = index - 2;
+      const bucketDate = new Date(year, month + offset, 1);
+      return { label: new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric' }).format(bucketDate), start: key(bucketDate), end: key(new Date(bucketDate.getFullYear(), bucketDate.getMonth() + 1, 0)) };
+    });
+  }
 
   if (metricId === 'payments') {
     return buckets.map((b) => {

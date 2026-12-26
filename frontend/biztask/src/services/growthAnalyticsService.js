@@ -1,7 +1,8 @@
 import { API_BASE_URL } from '../config/api';
 
-export const fetchGrowthAnalytics = async (token) => {
-  const response = await fetch(`${API_BASE_URL}/growth-analytics`, {
+export const fetchGrowthAnalytics = async (token, period = '') => {
+  const query = period ? `?period=${encodeURIComponent(period)}` : '';
+  const response = await fetch(`${API_BASE_URL}/growth-analytics${query}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await response.json().catch(() => ({}));

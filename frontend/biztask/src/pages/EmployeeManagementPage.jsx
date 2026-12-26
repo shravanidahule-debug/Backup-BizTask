@@ -38,6 +38,7 @@ export default function EmployeeManagementPage({
   onEmployeesChange,
   teams,
   sharedTasks = [],
+  submittedReportsByKey = {},
 }) {
   const [localEmployees, setLocalEmployees] = useState([]);
   const employees = externalEmployees ?? localEmployees;
@@ -629,6 +630,7 @@ export default function EmployeeManagementPage({
       <EmployeeProfileDrawer
         employee={selectedEmployee}
         tasks={sharedTasks}
+        submittedReportsByKey={submittedReportsByKey}
         actorRole={role}
         onClose={() => setSelectedEmployeeId(null)}
         onEdit={(emp) => {

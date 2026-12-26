@@ -21,7 +21,6 @@ import {
 } from '../components/icons/NavIcons';
 import { checkInAttendance, checkOutAttendance, fetchMyAttendance } from '../services/attendanceService';
 import {
-  ATTENDANCE_REFERENCE_TODAY,
   computeDailyAttendanceSummary,
   formatTime12hSimple,
 } from '../data/attendanceData';
@@ -32,9 +31,9 @@ import {
   MEETING_TYPE_META,
 } from '../data/meetingsData';
 import {
-  buildDailyWorkReports,
   buildTaskReviewRecords,
 } from '../data/reviewsReportsData';
+import { getTodayDateStr } from '../utils/dateTime';
 
 const PERIOD_OPTIONS = [
   { id: '7d', label: 'This Week' },
@@ -101,6 +100,7 @@ export default function TeamLeadDashboard({
   workRequests = [],
   meetings = [],
   attendanceRecords = {},
+  submittedReportsByKey = {},
   authToken = '',
   serverToday = null,
   onAttendanceRecordsChange,
@@ -119,6 +119,7 @@ export default function TeamLeadDashboard({
   const leadEmployeeId = user?.linkedEmployeeId || '';
   const userTeamId = user?.teamId;
   const leadName = user?.name || 'Team Lead';
+  const effectiveToday = serverToday || getTodayDateStr();
   const firstName = leadName.split(' ')[0] || 'Team Lead';
   const linkedLeadEmployee = useMemo(() => employees.find((employee) => employee.id === leadEmployeeId) || {
     id: leadEmployeeId,
@@ -128,10 +129,11 @@ export default function TeamLeadDashboard({
     teamName: user?.teamName,
   }, [employees, leadEmployeeId, leadName, user]);
   const attendanceSubjectId = `TEAMLEAD-${String(user?.id || '').replaceAll('-', '').slice(0, 12).toUpperCase()}`;
+  const isWeeklyOff = new Date(`${effectiveToday}T00:00:00Z`).getUTCDay() === 0;
   const leadEmployee = useMemo(() => ({ ...linkedLeadEmployee, id: attendanceSubjectId || linkedLeadEmployee.id }), [linkedLeadEmployee, attendanceSubjectId]);
   const todayAttendance = ownAttendance || {
     employeeId: attendanceSubjectId,
-    date: attendanceDate || serverToday || ATTENDANCE_REFERENCE_TODAY,
+    date: attendanceDate || effectiveToday,
     status: 'Not Checked In',
     checkIn: '',
     checkOut: '',
@@ -278,9 +280,9 @@ export default function TeamLeadDashboard({
     const windowDays = taskPeriod === '7d' ? 7 : 30;
     return scopedTasks.filter(
       (t) =>
-        Math.abs(getDaysDiff(ATTENDANCE_REFERENCE_TODAY, t.dueDate)) <= windowDays,
+        Math.abs(getDaysDiff(effectiveToday, t.dueDate)) <= windowDays,
     );
-  }, [scopedTasks, taskPeriod]);
+  }, [scopedTasks, taskPeriod, effectiveToday]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -391,7 +393,7 @@ export default function TeamLeadDashboard({
     const derived = computeDailyAttendanceSummary(
       teamEmployees,
       attendanceRecords,
-      ATTENDANCE_REFERENCE_TODAY,
+      effectiveToday,
     );
     return {
       records: derived.dashboardDistribution,
@@ -401,22 +403,20 @@ export default function TeamLeadDashboard({
         attendancePercentage: derived.attendancePercentage,
       },
     };
-  }, [teamEmployees, attendanceRecords]);
+  }, [teamEmployees, attendanceRecords, effectiveToday]);
 
   // Scoped Daily Work Reports Summary
   const dailyReportSummary = useMemo(() => {
-    const reports = buildDailyWorkReports({
-      employees: teamEmployees,
-      tasks: scopedTasks,
-      attendanceRecords,
-      reportDate: ATTENDANCE_REFERENCE_TODAY,
-    });
+    const memberIds = new Set(teamEmployees.map((employee) => employee.id));
+    const reports = Object.values(submittedReportsByKey).filter((report) =>
+      memberIds.has(report.employeeId) && report.reportDate === effectiveToday,
+    ).map((report) => ({ ...report, reportStatus: report.status || report.reportStatus || 'Submitted' }));
     const submitted = reports.filter((r) => r.reportStatus === 'Submitted').length;
-    const pending = reports.filter((r) => r.reportStatus !== 'Submitted').length;
-    const pct =
-      reports.length > 0 ? Math.round((submitted / reports.length) * 100) : 0;
-    return { reports, submitted, pending, pct, total: reports.length };
-  }, [teamEmployees, scopedTasks, attendanceRecords]);
+    const expected = computeDailyAttendanceSummary(teamEmployees, attendanceRecords, effectiveToday).workingCount;
+    const pending = Math.max(0, expected - submitted);
+    const pct = expected > 0 ? Math.round((submitted / expected) * 100) : 0;
+    return { reports, submitted, pending, pct, total: expected };
+  }, [teamEmployees, submittedReportsByKey, effectiveToday]);
 
   // Upcoming Team Task Deadlines
   const upcomingDeadlines = useMemo(() => {
@@ -490,16 +490,17 @@ export default function TeamLeadDashboard({
 
         {!attendanceLoaded ? attendanceLoadFailed ? <button type="button" onClick={() => window.dispatchEvent(new Event('focus'))} className="inline-flex h-[38px] shrink-0 items-center justify-center rounded-[8px] border border-[#E4E1E0] bg-white px-4 text-[12px] font-medium text-[#292929] hover:border-[#292929] cursor-pointer self-start sm:self-center">Retry Attendance Load</button> : <button type="button" disabled className="inline-flex h-[38px] shrink-0 items-center justify-center rounded-[8px] border border-[#E4E1E0] bg-white px-4 text-[12px] font-medium text-[#666662] cursor-wait self-start sm:self-center">Loading Attendance…</button> : !isCheckedIn ? <button
           type="button"
-          onClick={() => setIsCheckInOpen(true)}
+          onClick={() => !isWeeklyOff && setIsCheckInOpen(true)}
+          disabled={isWeeklyOff}
           className="inline-flex h-[38px] shrink-0 items-center gap-2 rounded-[8px] bg-[#292929] px-4 text-[12px] font-medium text-white hover:bg-[#3A3A3A] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#292929] cursor-pointer self-start sm:self-center"
         >
           <IconAttendance className="w-[15px] h-[15px] text-[#F5D66F]" />
-          <span>Check In</span>
-        </button> : !isCheckedOut ? <button type="button" onClick={handleCheckOut} className="inline-flex h-[38px] shrink-0 items-center justify-center gap-2 rounded-[8px] bg-[#292929] px-4 text-[12px] font-medium text-white hover:bg-[#3A3A3A] transition-colors cursor-pointer self-start sm:self-center"><IconAttendance className="w-[15px] h-[15px] text-[#F5D66F]" /><span>Check Out</span></button> : <span className="inline-flex h-[38px] items-center gap-2 rounded-[24px] border border-[#E4E1E0] bg-white px-4 text-[12px] font-medium text-[#292929]"><IconCheckCircle className="w-[15px] h-[15px] text-[#1F4A2E]" />Checked Out ({formatTime12hSimple(todayAttendance.checkOut)})</span>}
+          <span>{isWeeklyOff ? 'Sunday Weekly Off' : 'Check In'}</span>
+        </button> : !isCheckedOut ? <button type="button" onClick={handleCheckOut} disabled={isWeeklyOff} className="inline-flex h-[38px] shrink-0 items-center justify-center gap-2 rounded-[8px] bg-[#292929] px-4 text-[12px] font-medium text-white hover:bg-[#3A3A3A] transition-colors cursor-pointer disabled:opacity-50 self-start sm:self-center"><IconAttendance className="w-[15px] h-[15px] text-[#F5D66F]" /><span>{isWeeklyOff ? 'Sunday Weekly Off' : 'Check Out'}</span></button> : <span className="inline-flex h-[38px] items-center gap-2 rounded-[24px] border border-[#E4E1E0] bg-white px-4 text-[12px] font-medium text-[#292929]"><IconCheckCircle className="w-[15px] h-[15px] text-[#1F4A2E]" />Checked Out ({formatTime12hSimple(todayAttendance.checkOut)})</span>}
       </section>
 
       {attendanceNotice && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[#D7CCB1] bg-[#E7DDC5]/65 px-4 py-2.5 text-[12px] text-[#292929]"><span>{attendanceNotice}</span><button type="button" onClick={() => setAttendanceNotice('')} className="text-[11px] font-semibold underline cursor-pointer">Dismiss</button></div>}
-      <EmployeeCheckInModal isOpen={isCheckInOpen} authToken={authToken} employee={leadEmployee} dateLabel={formatShortDate(attendanceDate || serverToday || ATTENDANCE_REFERENCE_TODAY)} onClose={() => setIsCheckInOpen(false)} onSubmitCheckIn={handleCheckIn} />
+      <EmployeeCheckInModal isOpen={isCheckInOpen} authToken={authToken} employee={leadEmployee} dateLabel={formatShortDate(attendanceDate || effectiveToday)} onClose={() => setIsCheckInOpen(false)} onSubmitCheckIn={handleCheckIn} />
 
       {normalizedQuery !== '' && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[#E4E1E0] bg-white px-4 py-2.5">
@@ -740,7 +741,7 @@ export default function TeamLeadDashboard({
         <div className="lg:col-span-5 xl:col-span-4 min-w-0">
           <DashboardPanel
             title="Daily Reports Summary"
-            subtitle={`Team report compliance · ${formatShortDate(ATTENDANCE_REFERENCE_TODAY)}`}
+            subtitle={`Team report compliance · ${formatShortDate(effectiveToday)}`}
             action={
               <button
                 type="button"

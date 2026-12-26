@@ -19,9 +19,9 @@ import InvoicePreviewModal from '../components/invoices/InvoicePreviewModal';
 import RecordPaymentModal from '../components/invoices/RecordPaymentModal';
 import { createInvoice, deleteInvoice, downloadInvoiceReport, queueInvoiceReminder, recordInvoicePayment, updateInvoice, updateInvoiceStatus } from '../services/invoiceService';
 import { fetchProjects } from '../services/projectService';
+import { addDaysToDateStr, getTodayDateStr } from '../utils/dateTime';
 import {
   computeFinanceKpis,
-  FINANCE_REFERENCE_TODAY,
   formatCurrencyAmount,
   INVOICE_STATUSES,
   isInvoiceOverdue,
@@ -96,7 +96,7 @@ export default function InvoicesFinancePage({
   const [notice, setNotice] = useState(null);
 
   const kpis = useMemo(
-    () => computeFinanceKpis(invoices, FINANCE_REFERENCE_TODAY),
+    () => computeFinanceKpis(invoices, getTodayDateStr()),
     [invoices],
   );
 
@@ -107,8 +107,9 @@ export default function InvoicesFinancePage({
       if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
       if (clientFilter !== 'all' && inv.clientId !== clientFilter) return false;
 
-      if (dateRangeFilter === 'this-month' && !inv.issueDate.startsWith('2026-12')) return false;
-      if (dateRangeFilter === 'last-30' && inv.issueDate < '2026-11-18') return false;
+      const today = getTodayDateStr();
+      if (dateRangeFilter === 'this-month' && !inv.issueDate.startsWith(today.slice(0, 7))) return false;
+      if (dateRangeFilter === 'last-30' && inv.issueDate < addDaysToDateStr(today, -29)) return false;
       if (dateRangeFilter === 'overdue' && inv.status !== 'Overdue' && !isInvoiceOverdue(inv)) {
         return false;
       }
@@ -259,7 +260,7 @@ export default function InvoicesFinancePage({
     try {
       if (!apiToken) {
         const amountPaid = (invoice.amountPaid || 0) + paymentInput.amount;
-        const status = amountPaid >= invoice.totalAmount ? 'Paid' : invoice.dueDate < FINANCE_REFERENCE_TODAY ? 'Overdue' : 'Partially Paid';
+        const status = amountPaid >= invoice.totalAmount ? 'Paid' : invoice.dueDate < getTodayDateStr() ? 'Overdue' : 'Partially Paid';
         const updated = { ...invoice, amountPaid, status, paymentHistory: [...(invoice.paymentHistory || []), { ...paymentInput, id: `pay-${Date.now()}`, isMock: true }] };
         replaceInvoice(updated);
         setPaymentTarget(null);

@@ -22,9 +22,8 @@ import {
   getTeamMembers,
   TEAM_STATUSES,
 } from '../data/teamManagementData';
-import { deleteTeam as deleteTeamApi, saveTeam as saveTeamApi } from '../services/teamService';
-
-const ACCENT_CYCLE = ['blue', 'lavender', 'yellow', 'beige'];
+import { deleteTeam as deleteTeamApi, fetchTeams, saveTeam as saveTeamApi } from '../services/teamService';
+import { fetchEmployees } from '../services/employeeService';
 
 export default function TeamManagementPage({
   role,
@@ -109,128 +108,47 @@ export default function TeamManagementPage({
     setStatusFilter('all');
   };
 
-  const syncTeamAssignments = (teamId, teamName, leadId, selectedMemberIds) => {
-    const leadObj = employees.find((e) => e.id === leadId) || null;
-    const memberSet = new Set(selectedMemberIds);
-
-    onEmployeesChange((prev) =>
-      prev.map((emp) => {
-        if (memberSet.has(emp.id)) {
-          return {
-            ...emp,
-            teamId,
-            teamName,
-            reportingManagerId: leadObj?.id || emp.reportingManagerId,
-            reportingManagerName: leadObj?.fullName || emp.reportingManagerName,
-          };
-        }
-        // If employee previously belonged to this team (and is not the Team Lead / Admin), detach without deleting account
-        if (
-          emp.teamId === teamId &&
-          emp.id !== leadId &&
-          emp.role !== 'Super Admin' &&
-          emp.role !== 'Admin'
-        ) {
-          return {
-            ...emp,
-            teamId: '',
-            teamName: 'Unassigned',
-          };
-        }
-        return emp;
-      }),
-    );
-  };
-
-  const handleSaveTeam = (formData) => {
-    if (editingTeam) {
-      onTeamsChange((prev) =>
-        prev.map((team) =>
-          team.id === editingTeam.id
-            ? {
-                ...team,
-                name: formData.name,
-                description: formData.description,
-                department: formData.department,
-                teamLeadId: formData.teamLeadId,
-                status: formData.status,
-              }
-            : team,
-        ),
-      );
-      syncTeamAssignments(
-        editingTeam.id,
-        formData.name,
-        formData.teamLeadId,
-        formData.memberIds,
-      );
-      if (authToken) {
-        saveTeamApi(
-          authToken,
-          {
-            name: formData.name,
-            department: formData.department,
-            teamLeadId: formData.teamLeadId,
-            description: formData.description,
-            status: formData.status,
-            memberIds: formData.memberIds,
-          },
-          editingTeam.id,
-        ).catch((err) =>
-          setFeedback({ type: 'error', message: err.message || 'Failed to save team to database.' }),
-        );
-      }
-      setFeedback({
-        type: 'success',
-        message: `${formData.name} updated and member assignments synchronized.`,
-      });
-    } else {
-      const nextNum =
-        teams.reduce((max, t) => {
-          const parsed = Number(String(t.id).replace('team-', ''));
-          return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
-        }, 8) + 1;
-      const newTeamId = `team-${nextNum}`;
-
-      const newTeam = {
-        id: newTeamId,
-        name: formData.name,
-        description: formData.description,
-        department: formData.department,
-        teamLeadId: formData.teamLeadId,
-        status: formData.status,
-        accentTone: ACCENT_CYCLE[teams.length % ACCENT_CYCLE.length],
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
-
-      onTeamsChange((prev) => [newTeam, ...prev]);
-      syncTeamAssignments(
-        newTeamId,
-        formData.name,
-        formData.teamLeadId,
-        formData.memberIds,
-      );
-      if (authToken) {
-        saveTeamApi(authToken, {
-          id: newTeamId,
-          name: formData.name,
-          department: formData.department,
-          teamLeadId: formData.teamLeadId,
-          description: formData.description,
-          status: formData.status,
-          memberIds: formData.memberIds,
-        }).catch((err) =>
-          setFeedback({ type: 'error', message: err.message || 'Failed to save team to database.' }),
-        );
-      }
-      setFeedback({
-        type: 'success',
-        message: `Team "${formData.name}" created with ${formData.memberIds.length} member(s).`,
-      });
+  const handleSaveTeam = async (formData) => {
+    if (!authToken) {
+      setFeedback({ type: 'error', message: 'Sign in again before saving team members.' });
+      return;
     }
+    const isEditing = Boolean(editingTeam);
+    const nextNum = teams.reduce((max, team) => {
+      const parsed = Number(String(team.id).replace('team-', ''));
+      return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
+    }, 8) + 1;
+    const newTeamId = `team-${nextNum}`;
+    const memberIds = [...new Set((formData.memberIds || []).map((id) => String(id).trim()).filter(Boolean))];
+    const payload = {
+      ...(!isEditing ? { id: newTeamId } : {}),
+      name: formData.name,
+      department: formData.department,
+      teamLeadId: formData.teamLeadId,
+      description: formData.description,
+      status: formData.status,
+      memberIds,
+    };
 
-    setIsFormOpen(false);
-    setEditingTeam(null);
+    try {
+      await saveTeamApi(authToken, payload, isEditing ? editingTeam.id : null);
+      const [savedTeams, savedEmployees] = await Promise.all([
+        fetchTeams(authToken),
+        fetchEmployees(authToken),
+      ]);
+      onTeamsChange(savedTeams);
+      onEmployeesChange(savedEmployees);
+      setFeedback({
+        type: 'success',
+        message: isEditing
+          ? `${formData.name} updated and member assignments saved.`
+          : `Team "${formData.name}" created with ${memberIds.length} member(s).`,
+      });
+      setIsFormOpen(false);
+      setEditingTeam(null);
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || 'Failed to save team members.' });
+    }
   };
 
   const handleConfirmChangeLead = (teamId, nextLeadId) => {
@@ -296,12 +214,12 @@ export default function TeamManagementPage({
     });
   };
 
-  const handleConfirmAddMember = (teamId, employeeId) => {
+  const handleConfirmAddMember = async (teamId, employeeId) => {
     const team = teams.find((t) => t.id === teamId);
     const emp = employees.find((e) => e.id === employeeId);
     if (!team || !emp) return;
 
-    if (emp.teamId === teamId || emp.id === team.teamLeadId) {
+    if (team.memberIds?.includes(employeeId) || emp.teamId === teamId || emp.id === team.teamLeadId) {
       setConfirmModal(null);
       setFeedback({
         type: 'error',
@@ -309,26 +227,32 @@ export default function TeamManagementPage({
       });
       return;
     }
-
-    const lead = getTeamLead(team, employees);
-    onEmployeesChange((prev) =>
-      prev.map((item) =>
-        item.id === employeeId
-          ? {
-              ...item,
-              teamId: team.id,
-              teamName: team.name,
-              reportingManagerId: lead?.id || item.reportingManagerId,
-              reportingManagerName: lead?.fullName || item.reportingManagerName,
-            }
-          : item,
-      ),
-    );
-    setConfirmModal(null);
-    setFeedback({
-      type: 'success',
-      message: `${emp.fullName} added to ${team.name}.`,
-    });
+    if (emp.teamId && emp.teamId !== teamId) {
+      setFeedback({ type: 'error', message: `${emp.fullName} already belongs to another team.` });
+      return;
+    }
+    if (!authToken) {
+      setFeedback({ type: 'error', message: 'Sign in again before adding team members.' });
+      return;
+    }
+    const memberIds = [...new Set([...(team.memberIds || []), employeeId])].filter((id) => id !== team.teamLeadId);
+    try {
+      await saveTeamApi(authToken, {
+        name: team.name,
+        department: team.department,
+        teamLeadId: team.teamLeadId,
+        description: team.description,
+        status: team.status,
+        memberIds,
+      }, team.id);
+      const [savedTeams, savedEmployees] = await Promise.all([fetchTeams(authToken), fetchEmployees(authToken)]);
+      onTeamsChange(savedTeams);
+      onEmployeesChange(savedEmployees);
+      setConfirmModal(null);
+      setFeedback({ type: 'success', message: `${emp.fullName} added to ${team.name}.` });
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || `Failed to add ${emp.fullName} to ${team.name}.` });
+    }
   };
 
   const handleConfirmRemoveMember = (teamId, employeeId) => {

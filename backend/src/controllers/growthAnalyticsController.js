@@ -42,8 +42,12 @@ export const getGrowthAnalytics = async (req, res) => {
         WHERE users.id=$1 AND record.record_type='client' AND record.deleted=FALSE LIMIT 1`, [req.user.id]);
       if (!clientResult.rowCount) return res.status(403).json({ success: false, message: 'No client account is linked to this user.' });
       const { id: clientId, payload } = clientResult.rows[0];
+      const period = String(req.query?.period || 'year');
+      if (!['month', 'quarter', 'year'].includes(period)) return res.status(400).json({ success: false, message: 'Invalid analytics period.' });
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), period === 'month' ? now.getUTCMonth() : period === 'quarter' ? Math.floor(now.getUTCMonth() / 3) * 3 : 0, 1));
       const taskResult = await pool.query(`SELECT task."taskId" AS id,task.title,task."projectId"::text AS "projectId",task."projectCode" AS "projectCode",task."projectName",task.status,task.progress,task."createdAt" AS "createdAt",task."dueDate" AS "dueDate"
-        FROM tasks task WHERE COALESCE(task."isPersonal",FALSE)=FALSE AND (task."clientCode"=$1 OR task."clientId"::text=$1 OR LOWER(task."clientName")=LOWER($2)) ORDER BY task."createdAt" DESC`, [clientId, payload.companyName || '']);
+        FROM tasks task WHERE COALESCE(task."isPersonal",FALSE)=FALSE AND (task."clientCode"=$1 OR task."clientId"::text=$1 OR LOWER(task."clientName")=LOWER($2)) AND task."createdAt">=$3::date ORDER BY task."createdAt" DESC`, [clientId, payload.companyName || '', start.toISOString().slice(0, 10)]);
       const projectMap = new Map();
       taskResult.rows.forEach((task) => {
         const projectId = task.projectId || task.projectCode || `unassigned:${task.projectName || ''}`;
@@ -59,7 +63,7 @@ export const getGrowthAnalytics = async (req, res) => {
       return res.json({ success: true, source: 'neon', analytics: {
         clients: [{ id: clientId, companyName: payload.companyName || '', status: payload.status || 'Active' }],
         tasks, projects, invoices: [], leads: [], teams: [],
-        summary: { totalTasks: tasks.length, completedTasks, taskCompletionRate: tasks.length ? Number((completedTasks * 100 / tasks.length).toFixed(1)) : 0, totalProjects: projects.length },
+        summary: { period, startDate: start.toISOString().slice(0, 10), endDate: now.toISOString().slice(0, 10), totalTasks: tasks.length, completedTasks, taskCompletionRate: tasks.length ? Number((completedTasks * 100 / tasks.length).toFixed(1)) : 0, totalProjects: projects.length },
       } });
     } catch (error) {
       console.error('Client growth analytics query error:', error);

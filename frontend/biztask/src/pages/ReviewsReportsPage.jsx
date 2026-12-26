@@ -17,7 +17,6 @@ import DailyReportsView from '../components/reviews/DailyReportsView';
 import ReviewsExportModal from '../components/reviews/ReviewsExportModal';
 import SubmissionDetailsDrawer from '../components/reviews/SubmissionDetailsDrawer';
 import TaskReviewsView from '../components/reviews/TaskReviewsView';
-import { ATTENDANCE_REFERENCE_TODAY } from '../data/attendanceData';
 import { EMPLOYEE_DEPARTMENTS } from '../data/employeeManagementData';
 import { updateTask } from '../services/taskService';
 import { downloadReviewReport, fetchDailyReportReviews, saveDailyReportReview } from '../services/reviewReportService';
@@ -25,7 +24,6 @@ import { fetchClientFeedback } from '../services/clientFeedbackService';
 import { addDaysToDateStr, getTodayDateStr } from '../utils/dateTime';
 import {
   applyTaskReviewDecision,
-  buildDailyWorkReports,
   buildTaskReviewRecords,
   DAILY_REPORT_STATUSES,
   FEEDBACK_OUTCOMES,
@@ -54,6 +52,7 @@ export default function ReviewsReportsPage({
   teams,
   clients,
   attendanceRecords,
+  submittedReportsByKey = {},
   currentUser,
   onTasksChange,
   apiToken = '',
@@ -68,7 +67,7 @@ export default function ReviewsReportsPage({
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [clientFilter, setClientFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [reportDate, setReportDate] = useState(ATTENDANCE_REFERENCE_TODAY);
+  const [reportDate, setReportDate] = useState(getTodayDateStr());
   const [dateRangeFilter, setDateRangeFilter] = useState('all'); // 'all' | '7d' | '30d'
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
@@ -97,16 +96,19 @@ export default function ReviewsReportsPage({
     [tasks, employees],
   );
 
-  const allDailyReports = useMemo(
-    () =>
-      buildDailyWorkReports({
-        employees,
-        tasks,
-        attendanceRecords,
-        reportDate,
-      }),
-    [employees, tasks, attendanceRecords, reportDate],
-  );
+  const allDailyReports = useMemo(() => Object.values(submittedReportsByKey)
+    .filter((report) => report?.submittedAt)
+    .map((report) => ({
+      ...report,
+      id: report.id,
+      employeeId: report.employeeId,
+      reportStatus: report.status || report.reportStatus || 'Submitted',
+      submissionTime: report.submittedAt.slice(11, 16),
+      completedTaskCount: (report.completedTasks || []).length,
+      relatedTasks: report.completedTasks || [],
+      leadNotes: leadNotesMap[report.id] || '',
+    }))
+    .sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt))), [submittedReportsByKey, leadNotesMap]);
 
   const summaryMetrics = useMemo(() => {
     const pendingReviews = allTaskReviews.filter(
@@ -143,8 +145,9 @@ export default function ReviewsReportsPage({
       }
       if (clientFilter !== 'all' && rev.clientId !== clientFilter) return false;
       if (statusFilter !== 'all' && rev.reviewStatus !== statusFilter) return false;
-      if (dateRangeFilter === '7d' && rev.submittedDate < '2026-12-12') return false;
-      if (dateRangeFilter === '30d' && rev.submittedDate < '2026-11-18') return false;
+      const today = getTodayDateStr();
+      if (dateRangeFilter === '7d' && rev.submittedDate < addDaysToDateStr(today, -6)) return false;
+      if (dateRangeFilter === '30d' && rev.submittedDate < addDaysToDateStr(today, -29)) return false;
 
       if (q) {
         const hay = `${rev.taskId} ${rev.title} ${rev.projectName} ${rev.clientName} ${rev.employeeName} ${rev.reviewerName} ${rev.department}`.toLowerCase();
@@ -166,6 +169,7 @@ export default function ReviewsReportsPage({
   const filteredDailyReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allDailyReports.filter((rep) => {
+      if (reportDate && rep.reportDate !== reportDate) return false;
       if (departmentFilter !== 'all' && rep.department !== departmentFilter) return false;
       if (employeeFilter !== 'all' && rep.employeeId !== employeeFilter) return false;
       if (statusFilter !== 'all' && rep.reportStatus !== statusFilter) return false;
@@ -176,7 +180,7 @@ export default function ReviewsReportsPage({
       }
       return true;
     });
-  }, [allDailyReports, departmentFilter, employeeFilter, statusFilter, searchQuery]);
+  }, [allDailyReports, reportDate, departmentFilter, employeeFilter, statusFilter, searchQuery]);
 
   const [clientFeedbackList, setClientFeedbackList] = useState([]);
 
@@ -237,7 +241,7 @@ export default function ReviewsReportsPage({
     clientFilter !== 'all' ||
     statusFilter !== 'all' ||
     dateRangeFilter !== 'all' ||
-    reportDate !== ATTENDANCE_REFERENCE_TODAY;
+    reportDate !== getTodayDateStr();
 
   const activeFilterCount = [
     departmentFilter !== 'all',
@@ -245,7 +249,7 @@ export default function ReviewsReportsPage({
     clientFilter !== 'all',
     statusFilter !== 'all',
     dateRangeFilter !== 'all',
-    reportDate !== ATTENDANCE_REFERENCE_TODAY,
+    reportDate !== getTodayDateStr(),
   ].filter(Boolean).length;
 
   const clearFilters = () => {
@@ -255,7 +259,7 @@ export default function ReviewsReportsPage({
     setClientFilter('all');
     setStatusFilter('all');
     setDateRangeFilter('all');
-    setReportDate(ATTENDANCE_REFERENCE_TODAY);
+    setReportDate(getTodayDateStr());
   };
 
   const handleTabSwitch = (nextTab) => {
@@ -278,8 +282,8 @@ export default function ReviewsReportsPage({
     }
 
     try {
-      if (apiToken) await updateTask(apiToken, task.id, result.updatedTask);
-      onTasksChange((prev) => prev.map((t) => (t.id === task.id ? result.updatedTask : t)));
+      const savedTask = apiToken ? await updateTask(apiToken, task.id, result.updatedTask) : result.updatedTask;
+      onTasksChange((prev) => prev.map((t) => (t.id === task.id ? savedTask : t)));
       setReviewApiError('');
     } catch (error) {
       setReviewApiError(error.message || 'Failed to save task review.');
@@ -580,7 +584,7 @@ export default function ReviewsReportsPage({
                 id="rev-report-date"
                 type="date"
                 value={reportDate}
-                onChange={(e) => setReportDate(e.target.value || ATTENDANCE_REFERENCE_TODAY)}
+                onChange={(e) => setReportDate(e.target.value || getTodayDateStr())}
                 className="h-[36px] rounded-[24px] border border-[#E4E1E0] bg-[#F8F8F6] px-3 text-[12px] font-medium text-[#292929]"
               />
             </div>

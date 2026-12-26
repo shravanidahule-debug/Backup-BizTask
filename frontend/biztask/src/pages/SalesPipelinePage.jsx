@@ -17,12 +17,12 @@ import LeadKanbanBoard from '../components/sales/LeadKanbanBoard';
 import LeadListView from '../components/sales/LeadListView';
 import LeadStageConfirmModal from '../components/sales/LeadStageConfirmModal';
 import { createLead as createLeadRequest, sendLeadOnboardingInvitation, updateLead as updateLeadRequest } from '../services/leadService';
+import { addDaysToDateStr, getTodayDateStr } from '../utils/dateTime';
 import {
   computePipelineMetrics,
   getEligibleSalesReps,
   isFollowUpOverdue,
   LEAD_SOURCES,
-  PIPELINE_REFERENCE_TODAY,
   PIPELINE_STAGES,
 } from '../data/salesPipelineData';
 
@@ -96,6 +96,10 @@ export default function SalesPipelinePage({
 
   const filteredAndSortedLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const today = getTodayDateStr();
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const weekStart = addDaysToDateStr(today, -((weekday + 6) % 7));
+    const weekEnd = addDaysToDateStr(weekStart, 6);
 
     const filtered = leads.filter((lead) => {
       if (sourceFilter !== 'all' && lead.leadSource !== sourceFilter) return false;
@@ -104,10 +108,10 @@ export default function SalesPipelinePage({
 
       if (dateFilter !== 'all') {
         const d = lead.followUpDate || '';
-        if (dateFilter === 'today' && d !== PIPELINE_REFERENCE_TODAY) return false;
+        if (dateFilter === 'today' && d !== today) return false;
         if (dateFilter === 'overdue' && !isFollowUpOverdue(lead)) return false;
-        if (dateFilter === 'this-week' && (d < '2026-12-14' || d > '2026-12-20')) return false;
-        if (dateFilter === 'upcoming' && (!d || d < PIPELINE_REFERENCE_TODAY)) return false;
+        if (dateFilter === 'this-week' && (d < weekStart || d > weekEnd)) return false;
+        if (dateFilter === 'upcoming' && (!d || d < today)) return false;
       }
 
       if (q) {
@@ -284,7 +288,7 @@ export default function SalesPipelinePage({
         }
         catch (error) { setFeedback({ type: 'error', message: error.message }); return; }
         onboardingNote =
-          'Converted and queued in Client Management → Onboarding Requests (awaiting Admin approval).';
+          'Converted and invited to complete the Google Form. The onboarding request will appear after a successful submission.';
       } else {
         onboardingNote =
           'Converted (matching company/email already exists in Client Management records).';

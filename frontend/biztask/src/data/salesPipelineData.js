@@ -48,7 +48,7 @@ export function getEligibleSalesReps(employees) {
   );
 }
 
-export function isFollowUpOverdue(lead, referenceDate = PIPELINE_REFERENCE_TODAY) {
+export function isFollowUpOverdue(lead, referenceDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })) {
   if (!lead || !lead.followUpDate) return false;
   if (lead.stage === 'Converted' || lead.stage === 'Lost') return false;
   return lead.followUpDate < referenceDate;

@@ -65,6 +65,9 @@ const mapSettings = (row) => {
     notificationPreferences: mergeNotificationPreferences(row.notification_preferences),
     emailNotifications: row.email_notifications ?? true,
     pushNotifications: row.push_notifications ?? true,
+    organization: stored.organization || {
+      organizationName: 'BizLeap Technologies', contactEmail: 'operations@bizleap.in', contactPhone: '+91 22 4890 1200', website: 'https://bizleap.in', address: 'Lower Parel, Mumbai, Maharashtra, India',
+    },
   };
 };
 const loadOwnSettings = async (userId) => {
@@ -129,6 +132,9 @@ export const updateMySettings = async (req, res) => {
   const body = req.body || {};
   if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ success: false, message: 'Settings payload must be an object.' });
   const profileInput = body.profile || {};
+  const organizationInput = body.organization;
+  if (organizationInput !== undefined && !['super_admin', 'admin'].includes(req.user?.role)) return res.status(403).json({ success: false, message: 'Only administrators can update organization settings.' });
+  if (organizationInput !== undefined && (!organizationInput || typeof organizationInput !== 'object' || Array.isArray(organizationInput))) return res.status(400).json({ success: false, message: 'Organization settings must be an object.' });
   if (profileInput && (typeof profileInput !== 'object' || Array.isArray(profileInput))) return res.status(400).json({ success: false, message: 'Profile settings must be an object.' });
   const allowedProfileFields = ['name', 'email', 'phone', 'avatarUrl'];
   if (Object.keys(profileInput).some((key) => !allowedProfileFields.includes(key))) return res.status(400).json({ success: false, message: 'Profile contains unsupported fields.' });
@@ -165,13 +171,25 @@ export const updateMySettings = async (req, res) => {
     if (notificationResult.error) { await client.query('ROLLBACK'); return res.status(400).json({ success: false, message: notificationResult.error }); }
     const emailEnabled = notificationResult.value.some((pref) => pref.email);
     const pushEnabled = notificationResult.value.some((pref) => pref.inApp);
+    const nextPreferences = { ...general.value };
+    if (organizationInput !== undefined) {
+      const organization = Object.fromEntries(['organizationName', 'contactEmail', 'contactPhone', 'website', 'address'].map((key) => [key, String(organizationInput[key] || '').trim()]));
+      if (!organization.organizationName || organization.organizationName.length > 160 || !validEmail(organization.contactEmail) || organization.contactPhone.length > 40 || organization.website.length > 500 || organization.address.length > 1000) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'Organization name, valid contact email, and valid contact details are required.' });
+      }
+      nextPreferences.organization = organization;
+    } else {
+      const existingPreferences = parseJson(stored.preferences, {});
+      if (existingPreferences.organization) nextPreferences.organization = existingPreferences.organization;
+    }
     await client.query(`
       INSERT INTO user_settings (user_id, avatar_url, theme, language, time_zone, email_notifications, push_notifications, preferences, notification_preferences, updated_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,NOW())
       ON CONFLICT (user_id) DO UPDATE SET avatar_url=CASE WHEN $10::boolean THEN $2 ELSE user_settings.avatar_url END, theme=$3, language=$4, time_zone=$5,
         email_notifications=$6, push_notifications=$7, preferences=$8::jsonb, notification_preferences=$9::jsonb, updated_at=NOW()
     `, [req.user.id, avatarUrl === undefined ? stored.avatar_url || null : avatarUrl || null, general.value.theme, general.value.language, general.value.timeZone,
-      emailEnabled, pushEnabled, JSON.stringify(general.value), JSON.stringify(notificationResult.value), avatarUrl !== undefined]);
+      emailEnabled, pushEnabled, JSON.stringify(nextPreferences), JSON.stringify(notificationResult.value), avatarUrl !== undefined]);
     if (avatarUrl !== undefined) await client.query('UPDATE employees SET avatar_url=$1 WHERE user_id=$2 OR LOWER(email)=LOWER($3)', [avatarUrl || null, req.user.id, user.email]);
     await client.query('COMMIT');
     const settings = await loadOwnSettings(req.user.id);

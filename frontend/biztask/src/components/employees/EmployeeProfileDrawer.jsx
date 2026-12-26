@@ -14,7 +14,6 @@ import {
   getTasksForEmployee,
   PERFORMANCE_PERIODS,
 } from '../../data/employeePerformanceHelper';
-import { buildDailyWorkReports } from '../../data/reviewsReportsData';
 import { getDefaultTaskProgress, isTaskOverdue } from '../../data/taskManagementData';
 import ProgressBar from '../dashboard/ProgressBar';
 import StatusBadge from '../dashboard/StatusBadge';
@@ -62,6 +61,7 @@ function formatDate(dateStr) {
 export default function EmployeeProfileDrawer({
   employee,
   tasks = [],
+  submittedReportsByKey = {},
   attendanceRecords = {},
   actorRole,
   onClose,
@@ -171,20 +171,12 @@ function EmployeeProfileDrawerContent({
 
   const employeeDailyReports = useMemo(() => {
     if (!isTeamLeadMode) return [];
-    const dates = [
-      todayDateStr,
-      addDaysToDateStr(todayDateStr, -1),
-      addDaysToDateStr(todayDateStr, -2),
-    ];
-    return dates.flatMap((d) =>
-      buildDailyWorkReports({
-        employees: [employee],
-        tasks,
-        attendanceRecords,
-        reportDate: d,
-      }),
-    );
-  }, [isTeamLeadMode, employee, tasks, attendanceRecords]);
+    return Object.values(submittedReportsByKey)
+      .filter((report) => report.employeeId === employee.id && report.submittedAt)
+      .sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)))
+      .slice(0, 3)
+      .map((report) => ({ ...report, reportStatus: report.status || 'Submitted' }));
+  }, [isTeamLeadMode, employee, submittedReportsByKey]);
 
   const canEdit = canModifyEmployeeAccount(actorRole, employee, 'edit');
   const isProtected = isProtectedAccount(employee);

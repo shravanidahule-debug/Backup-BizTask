@@ -844,3 +844,51 @@ export const updateEmployeeRole = async (req, res) => {
     client.release();
   }
 };
+
+export const updatePortalUserStatus = async (req, res) => {
+  const status = String(req.body?.status || '').trim();
+  if (!['Active', 'Inactive'].includes(status)) return res.status(400).json({ success: false, message: 'Status must be Active or Inactive.' });
+  const userId = String(req.params.userId || '').trim();
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const found = await db.query('SELECT id, "fullName", role, "accountStatus" FROM users WHERE id=$1 FOR UPDATE', [userId]);
+    if (!found.rowCount) { await db.query('ROLLBACK'); return res.status(404).json({ success: false, message: 'User account not found.' }); }
+    const account = found.rows[0];
+    if (['super_admin', 'admin'].includes(account.role)) { await db.query('ROLLBACK'); return res.status(403).json({ success: false, message: 'Administrator accounts are protected.' }); }
+    await db.query('UPDATE users SET "accountStatus"=$1 WHERE id=$2', [status, userId]);
+    await db.query('UPDATE employees SET status=$1 WHERE user_id=$2', [status, userId]);
+    await db.query(`UPDATE client_management_records SET payload=jsonb_set(payload,'{status}',to_jsonb($1::text),TRUE), updated_at=NOW()
+      WHERE record_type='client' AND LOWER(payload->>'email')=LOWER((SELECT email FROM users WHERE id=$2))`, [status, userId]);
+    await db.query('COMMIT');
+    recordActivity(req, { module: 'Users', action: 'user_status_changed', entityId: userId, description: `Changed ${account.fullName} account status to ${status}.`, oldValue: { accountStatus: account.accountStatus }, newValue: { accountStatus: status } });
+    return res.json({ success: true, account: { id: userId, accountStatus: status } });
+  } catch (error) {
+    await db.query('ROLLBACK').catch(() => {});
+    console.error('Update portal user status error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update account status.' });
+  } finally { db.release(); }
+};
+
+export const resetPortalUserPassword = async (req, res) => {
+  const userId = String(req.params.userId || '').trim();
+  try {
+    const result = await pool.query('SELECT id, "fullName", email, role, "passwordHash", "accountStatus", "mustChangePassword" FROM users WHERE id=$1 LIMIT 1', [userId]);
+    const account = result.rows[0];
+    if (!account) return res.status(404).json({ success: false, message: 'User account not found.' });
+    if (['super_admin', 'admin'].includes(account.role)) return res.status(403).json({ success: false, message: 'Administrator passwords cannot be reset from this panel.' });
+    const temporaryHash = await bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 12);
+    await pool.query('UPDATE users SET "passwordHash"=$1,"accountStatus"=\'Active\',"mustChangePassword"=TRUE WHERE id=$2', [temporaryHash, userId]);
+    try {
+      await sendWelcomeEmail({ userId: account.id, fullName: account.fullName, email: account.email, role: account.role });
+    } catch (error) {
+      await pool.query('UPDATE users SET "passwordHash"=$1,"accountStatus"=$2,"mustChangePassword"=$3 WHERE id=$4', [account.passwordHash, account.accountStatus, account.mustChangePassword, userId]).catch(() => {});
+      return res.status(502).json({ success: false, message: `Password reset email failed; the existing account credentials were restored. ${error.message}` });
+    }
+    recordActivity(req, { module: 'Users', action: 'user_password_reset', entityId: userId, description: `Issued a password setup link for ${account.fullName}.` });
+    return res.json({ success: true, message: 'Password setup link sent.' });
+  } catch (error) {
+    console.error('Reset portal user password error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to reset account password.' });
+  }
+};

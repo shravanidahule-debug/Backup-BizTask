@@ -23,10 +23,10 @@ import {
 } from '../services/attendanceService';
 import { fetchLeaderboard } from '../services/performanceService';
 import {
-  ATTENDANCE_REFERENCE_TODAY,
   formatTime12hSimple,
   resolveAttendanceRecord,
 } from '../data/attendanceData';
+import { getTodayDateStr } from '../utils/dateTime';
 import {
   formatMeetingDateShort,
   formatTime12h,
@@ -87,7 +87,8 @@ export default function EmployeeDashboard({
   onClearSearch,
   onNavigate,
 }) {
-  const effectiveToday = serverToday || ATTENDANCE_REFERENCE_TODAY;
+  const effectiveToday = serverToday || getTodayDateStr();
+  const isWeeklyOff = new Date(`${effectiveToday}T00:00:00Z`).getUTCDay() === 0;
   const employeeId = user?.linkedEmployeeId || '';
   const employeeName = user?.name || 'Employee';
   const firstName = employeeName.split(' ')[0] || 'Employee';
@@ -305,20 +306,22 @@ export default function EmployeeDashboard({
         {!isCheckedIn ? (
           <button
             type="button"
-            onClick={() => setIsCheckInOpen(true)}
+            onClick={() => !isWeeklyOff && setIsCheckInOpen(true)}
+            disabled={isWeeklyOff}
             className="inline-flex h-[38px] shrink-0 items-center justify-center gap-2 rounded-[8px] bg-[#292929] px-4 text-[12px] font-medium text-white hover:bg-[#3A3A3A] transition-colors cursor-pointer self-start sm:self-auto"
           >
             <IconAttendance className="w-[15px] h-[15px] text-[#F5D66F]" />
-            <span>Check In</span>
+            <span>{isWeeklyOff ? 'Sunday Weekly Off' : 'Check In'}</span>
           </button>
         ) : !isCheckedOut ? (
           <button
             type="button"
             onClick={handleDashboardCheckOutClick}
+            disabled={isWeeklyOff}
             className="inline-flex h-[38px] shrink-0 items-center justify-center gap-2 rounded-[8px] bg-[#292929] px-4 text-[12px] font-medium text-white hover:bg-[#3A3A3A] transition-colors cursor-pointer self-start sm:self-auto"
           >
             <IconAttendance className="w-[15px] h-[15px] text-[#F5D66F]" />
-            <span>Check Out</span>
+            <span>{isWeeklyOff ? 'Sunday Weekly Off' : 'Check Out'}</span>
           </button>
         ) : (
           <button

@@ -12,12 +12,12 @@ import {
   IconReviews,
 } from '../components/icons/NavIcons';
 import {
-  ATTENDANCE_REFERENCE_TODAY,
   calculateWorkingDuration,
   formatAttendanceDate,
   formatTime12hSimple,
   resolveAttendanceRecord,
 } from '../data/attendanceData';
+import { getTodayDateStr } from '../utils/dateTime';
 import { timeToMinutes } from '../data/meetingsData';
 import {
   checkInAttendance,
@@ -64,7 +64,8 @@ export default function EmployeeAttendancePage({
   onNotifyApprover,
   initialTab = 'today',
 }) {
-  const effectiveToday = serverToday || ATTENDANCE_REFERENCE_TODAY;
+  const effectiveToday = serverToday || getTodayDateStr();
+  const isWeeklyOff = new Date(`${effectiveToday}T00:00:00Z`).getUTCDay() === 0;
   const [activeTab, setActiveTab] = useState(initialTab);
   const employeeId = user?.linkedEmployeeId || '';
   const employeeName = user?.name || 'Employee';
@@ -319,7 +320,7 @@ export default function EmployeeAttendancePage({
         <KpiCard
           title="Today's Status"
           value={todayRecord.status}
-          subtitle={formatAttendanceDate(ATTENDANCE_REFERENCE_TODAY)}
+          subtitle={formatAttendanceDate(effectiveToday)}
           tone="green"
           icon={<IconCheckCircle className="w-[18px] h-[18px]" />}
         />
@@ -373,16 +374,16 @@ export default function EmployeeAttendancePage({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!canCheckIn}
-              onClick={() => setIsCheckInOpen(true)}
+              onClick={() => !isWeeklyOff && setIsCheckInOpen(true)}
+              disabled={!canCheckIn || isWeeklyOff}
               className="h-[38px] rounded-[8px] bg-[#292929] px-5 text-[12px] font-medium text-white hover:bg-[#3A3A3A] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
             >
-              {isCheckedIn ? 'Already Checked In' : 'Check In (Photo + GPS)'}
+              {isCheckedIn ? 'Already Checked In' : isWeeklyOff ? 'Sunday Weekly Off' : 'Check In (Photo + GPS)'}
             </button>
 
             <button
               type="button"
-              disabled={!canCheckOut}
+              disabled={!canCheckOut || isWeeklyOff}
               onClick={handleCheckOut}
               className="h-[38px] rounded-[8px] border border-[#292929] bg-[#F5D66F] px-5 text-[12px] font-semibold text-[#292929] hover:bg-[#eccb5f] disabled:border-[#E4E1E0] disabled:bg-[#F8F8F6] disabled:text-[#8A8A85] cursor-pointer disabled:cursor-not-allowed"
             >

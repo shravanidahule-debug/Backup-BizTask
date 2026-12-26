@@ -196,7 +196,8 @@ const getTaskScope = (user) => {
         OR EXISTS (
           SELECT 1 FROM employees member
           JOIN employees lead ON lead.user_id = $1
-          WHERE (member.user_id = task."ownerUserId" OR LOWER(member.full_name) = LOWER(task."assignedEmployee"))
+          WHERE (member.user_id = task."employeeId" OR member.user_id = task."ownerUserId"
+            OR (task."employeeId" IS NULL AND LOWER(member.full_name) = LOWER(task."assignedEmployee")))
             AND (member.team_id = lead.team_id OR member.reporting_manager_id = lead.employee_code)
         )
       )`,
@@ -208,7 +209,8 @@ const getTaskScope = (user) => {
       clause: `(
         EXISTS (
           SELECT 1 FROM employees scoped_employee
-          WHERE scoped_employee.user_id = $1 AND LOWER(scoped_employee.full_name) = LOWER(task."assignedEmployee")
+          WHERE scoped_employee.user_id = $1 AND (task."employeeId" = $1
+            OR (task."employeeId" IS NULL AND LOWER(scoped_employee.full_name) = LOWER(task."assignedEmployee")))
         )
         OR task."ownerUserId" = $1
       )`,
@@ -242,7 +244,9 @@ export const uploadTaskDeliverable = async (req, res) => {
     );
     if (!taskRes.rowCount) return res.status(404).json({ success: false, message: 'Task not found or access denied.' });
     const task = taskRes.rows[0];
-    if (!task.isPersonal && String(task.assignedEmployee || '').toLowerCase() !== String(req.user.username || '').toLowerCase()) {
+    if (!task.isPersonal && (task.employeeId
+      ? String(task.employeeId) !== String(req.user.id)
+      : String(task.assignedEmployee || '').toLowerCase() !== String(req.user.username || '').toLowerCase())) {
       return res.status(403).json({ success: false, message: 'Only the employee assigned to this task can upload its deliverables.' });
     }
     const existingDeliverables = Array.isArray(task.deliverables) ? task.deliverables : [];
@@ -285,8 +289,8 @@ export const uploadTaskDeliverable = async (req, res) => {
 
 export const downloadTaskDeliverable = async (req, res) => {
   try {
-    if (!['super_admin', 'admin', 'team_lead'].includes(req.user?.role)) {
-      return res.status(403).json({ success: false, message: 'Only authorized reviewers can access submitted task files.' });
+    if (!['super_admin', 'admin', 'team_lead', 'client'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'You are not authorized to access submitted task files.' });
     }
     const lookup = String(req.params.id || '').trim();
     const deliverableId = String(req.params.deliverableId || '').trim();
@@ -299,6 +303,9 @@ export const downloadTaskDeliverable = async (req, res) => {
     const deliverables = Array.isArray(result.rows[0].deliverables) ? result.rows[0].deliverables : [];
     const deliverable = deliverables.find((item) => String(item.id) === deliverableId);
     if (!deliverable?.storageKey) return res.status(404).json({ success: false, message: 'The submitted file is not available in storage.' });
+    if (req.user.role === 'client' && (!result.rows[0].clientApprovalRequired || !['client_review', 'completed', 'changes_requested'].includes(result.rows[0].status))) {
+      return res.status(403).json({ success: false, message: 'This deliverable is not available for client review.' });
+    }
     const buffer = await readTaskDeliverable(deliverable.storageKey);
     const fileName = sanitizeDeliverableName(deliverable.name);
     const fallbackName = fileName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
@@ -710,7 +717,7 @@ export const updateTask = async (req, res) => {
         const reviewedAt = new Date().toISOString();
         body.reviewHistory = [...currentHistory, {
           id: crypto.randomUUID(),
-          version: requestedDecision.version || 'v1',
+          version: requestedDecision.version || '',
           reviewer: `${req.user.username || 'Team Lead'} (Team Lead)`,
           decision,
           note: note || `Moved to ${body.status}.`,
@@ -742,7 +749,9 @@ export const updateTask = async (req, res) => {
           timeline: body.timeline,
         };
       } else {
-        const ownsTask = await pool.query('SELECT 1 FROM employees WHERE user_id=$1 AND LOWER(full_name)=LOWER($2) LIMIT 1', [req.user.id, existing.assignedEmployee]);
+        const ownsTask = existing.employeeId
+          ? { rowCount: String(existing.employeeId) === String(req.user.id) ? 1 : 0 }
+          : await pool.query('SELECT 1 FROM employees WHERE user_id=$1 AND LOWER(full_name)=LOWER($2) LIMIT 1', [req.user.id, existing.assignedEmployee]);
         if (!ownsTask.rowCount) return res.status(403).json({ success: false, message: 'Employees can update only tasks assigned to them.' });
         body = { status: body.status, progress: body.progress, attachments: body.attachments, deliverables: body.deliverables, timeline: body.timeline };
       }

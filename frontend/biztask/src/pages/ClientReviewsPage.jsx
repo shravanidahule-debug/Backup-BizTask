@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import KpiCard from '../components/dashboard/KpiCard';
 import StatusBadge from '../components/dashboard/StatusBadge';
 import {
@@ -11,7 +11,7 @@ import {
   IconSearch,
 } from '../components/icons/NavIcons';
 import { buildTaskReviewRecords } from '../data/reviewsReportsData';
-import { submitClientTaskReview } from '../services/taskService';
+import { downloadTaskDeliverable, fetchTaskDeliverable, submitClientTaskReview } from '../services/taskService';
 
 function formatTimestampNow() {
   return new Intl.DateTimeFormat('en-US', {
@@ -45,10 +45,16 @@ export default function ClientReviewsPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [previewFileId, setPreviewFileId] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [fileError, setFileError] = useState('');
   const [feedbackText, setFeedbackText] = useState('');
   const [feedbackError, setFeedbackError] = useState('');
   const [notice, setNotice] = useState(null);
   const [isSavingDecision, setIsSavingDecision] = useState(false);
+
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   // Strictly internally-approved / client-visible deliverables
   const clientVisibleReviews = useMemo(() => {
@@ -90,6 +96,31 @@ export default function ClientReviewsPage({
     () => clientVisibleReviews.find((r) => r.taskId === selectedTaskId) || null,
     [clientVisibleReviews, selectedTaskId],
   );
+
+  const openPreview = async (task, deliverable) => {
+    if (!apiToken) { setFileError('Sign in again to preview submitted files.'); return; }
+    setFileError('');
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl('');
+    setPreviewFileId(deliverable.id);
+    try {
+      const blob = await fetchTaskDeliverable(apiToken, task.id, deliverable.id, { preview: true });
+      setPreviewUrl(URL.createObjectURL(blob));
+    } catch (error) {
+      setFileError(error.message || 'Unable to preview this submitted file.');
+    }
+  };
+
+  const downloadDeliverable = async (task, deliverable) => {
+    setFileError('');
+    try {
+      if (!apiToken) throw new Error('Sign in again to download submitted files.');
+      await downloadTaskDeliverable(apiToken, task.id, deliverable);
+    } catch (error) {
+      setFileError(error.message || 'Unable to download this submitted file.');
+      setFeedbackError(error.message || 'Unable to download this submitted file.');
+    }
+  };
 
   const handleClientDecision = async (decision) => {
     if (!selectedReview || isSavingDecision) return;
@@ -321,9 +352,7 @@ export default function ClientReviewsPage({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] font-semibold text-[#6E6E6B]">{rev.taskId}</span>
-                    <span className="rounded-full border border-[#E4E1E0] bg-[#F8F8F6] px-2 py-0.5 text-[10px] font-semibold text-[#292929]">
-                      {rev.latestVersionLabel}
-                    </span>
+                    {rev.latestVersionLabel && <span className="rounded-full border border-[#E4E1E0] bg-[#F8F8F6] px-2 py-0.5 text-[10px] font-semibold text-[#292929]">{rev.latestVersionLabel}</span>}
                   </div>
                   <StatusBadge label={rev.reviewStatus} />
                 </div>
@@ -343,7 +372,7 @@ export default function ClientReviewsPage({
                     <IconPaperclip className="w-[12px] h-[12px]" />
                     <span>{rev.deliverables.length} deliverables</span>
                   </span>
-                  <span>Submitted {rev.submittedAt}</span>
+                  <span>{rev.submittedAt ? `Submitted ${rev.submittedAt}` : 'Submission date unavailable'}</span>
                 </div>
               </div>
 
@@ -385,9 +414,7 @@ export default function ClientReviewsPage({
                     {selectedReview.taskId}
                   </span>
                   <StatusBadge label={selectedReview.reviewStatus} />
-                  <span className="rounded-full bg-[#F8F8F6] border border-[#E4E1E0] px-2 py-0.5 text-[10px] font-semibold">
-                    {selectedReview.latestVersionLabel}
-                  </span>
+                  {selectedReview.latestVersionLabel && <span className="rounded-full bg-[#F8F8F6] border border-[#E4E1E0] px-2 py-0.5 text-[10px] font-semibold">{selectedReview.latestVersionLabel}</span>}
                 </div>
                 <h2 className="text-[17px] font-semibold text-[#292929]">
                   {selectedReview.title}
@@ -453,27 +480,23 @@ export default function ClientReviewsPage({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setPreviewFileId((p) => (p === del.id ? null : del.id))}
+                            onClick={() => previewFileId === del.id ? (setPreviewFileId(null), setPreviewUrl('')) : openPreview(selectedReview.task, del)}
                             className="h-[28px] rounded-[8px] border border-[#E4E1E0] bg-[#F8F8F6] px-3 text-[11px] font-medium cursor-pointer"
                           >
                             {open ? 'Hide' : 'Preview'}
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setNotice(`File download is currently unavailable for ${del.name}.`)
-                            }
+                            onClick={() => downloadDeliverable(selectedReview.task, del)}
                             className="h-[28px] rounded-[8px] bg-[#292929] px-3 text-[11px] font-medium text-white cursor-pointer"
                           >
                             Download
                           </button>
                         </div>
                       </div>
-                      {open && (
-                        <p className="rounded-[8px] bg-[#F8F8F6] p-2.5 text-[11px] text-[#52524E]">
-                          Preview is currently unavailable for <strong>{del.name}</strong>.
-                        </p>
-                      )}
+                      {open && <div className="overflow-hidden rounded-[8px] border border-[#E4E1E0] bg-white">
+                        {fileError ? <p role="alert" className="p-3 text-[11px] text-[#8E2A2A]">{fileError}</p> : previewUrl ? <iframe title={`Preview ${del.name}`} src={previewUrl} className="h-[420px] w-full" /> : <p className="p-3 text-[11px] text-[#52524E]">Loading preview…</p>}
+                      </div>}
                     </div>
                   );
                 })}

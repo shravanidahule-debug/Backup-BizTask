@@ -13,23 +13,19 @@ import {
   IconTasks,
   IconUpload,
 } from '../components/icons/NavIcons';
-import {
-  ATTENDANCE_REFERENCE_TODAY,
-  computeDailyAttendanceSummary,
-  resolveAttendanceRecord,
-} from '../data/attendanceData';
+import { computeDailyAttendanceSummary, resolveAttendanceRecord } from '../data/attendanceData';
 import { getEmployeeMonthAttendance } from '../data/employeeManagementData';
 import {
   computeEmployeePerformance,
   getTasksForEmployee,
 } from '../data/employeePerformanceHelper';
 import {
-  buildDailyWorkReports,
   getAuthorizedTeamReviews,
 } from '../data/reviewsReportsData';
 import { isTaskOverdue } from '../data/taskManagementData';
 import { resolveTeamLeadScope } from '../data/teamManagementData';
 import { exportTeamAnalyticsReport } from '../services/performanceService';
+import { getTodayDateStr } from '../utils/dateTime';
 
 const PERIOD_OPTIONS = [
   { id: 'week', label: 'Week' },
@@ -43,60 +39,49 @@ const GRAPH_VIEWS = [
   { id: 'attendance-reports', label: 'Attendance & Daily Reports' },
 ];
 
-function buildTeamTaskTrendSeries(tasks, periodId) {
+function buildTeamTaskTrendSeries(tasks, periodId, today = getTodayDateStr()) {
+  const assignedDate = (task) => String(task.createdAt || task.startDate || '').slice(0, 10);
+  const completedDate = (task) => String(task.updatedAt || task.dueDate || '').slice(0, 10);
+  const countRange = (start, end) => ({
+    assigned: tasks.filter((task) => assignedDate(task) >= start && assignedDate(task) <= end).length,
+    completed: tasks.filter((task) => task.status === 'Completed' && completedDate(task) >= start && completedDate(task) <= end).length,
+  });
+  const [year, month, day] = today.split('-').map(Number);
   if (periodId === 'week') {
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const dates = [
-      '2026-12-14',
-      '2026-12-15',
-      '2026-12-16',
-      '2026-12-17',
-      '2026-12-18',
-      '2026-12-19',
-      '2026-12-20',
-    ];
-    return dates.map((dt, i) => ({
-      label: days[i],
-      assigned: tasks.filter((t) => (t.startDate || '').slice(0, 10) <= dt).length,
-      completed: tasks.filter((t) => t.status === 'Completed' && (t.dueDate || '') <= dt).length,
-    }));
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(Date.UTC(year, month - 1, day - 6 + index));
+      const key = date.toISOString().slice(0, 10);
+      return { label: new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'UTC' }).format(date), ...countRange(key, key) };
+    });
   }
-
   if (periodId === 'year') {
-    const months = [
-      { key: '2026-08', label: 'Aug' },
-      { key: '2026-09', label: 'Sep' },
-      { key: '2026-10', label: 'Oct' },
-      { key: '2026-11', label: 'Nov' },
-      { key: '2026-12', label: 'Dec' },
-    ];
-    return months.map((m) => ({
-      label: m.label,
-      assigned: tasks.filter((t) => (t.startDate || '').startsWith(m.key)).length,
-      completed: tasks.filter(
-        (t) => t.status === 'Completed' && (t.dueDate || '').startsWith(m.key),
-      ).length,
-    }));
+    return Array.from({ length: 12 }, (_, index) => {
+      const date = new Date(Date.UTC(year, month - 12 + index, 1));
+      const start = date.toISOString().slice(0, 10);
+      const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+      return { label: new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' }).format(date), ...countRange(start, end) };
+    });
   }
-
-  const weeks = [
-    { label: 'Wk 1', start: '2026-12-01', end: '2026-12-07' },
-    { label: 'Wk 2', start: '2026-12-08', end: '2026-12-14' },
-    { label: 'Wk 3', start: '2026-12-15', end: '2026-12-21' },
-    { label: 'Wk 4', start: '2026-12-22', end: '2026-12-31' },
-  ];
-  return weeks.map((w) => ({
-    label: w.label,
-    assigned: tasks.filter((t) => (t.dueDate || '') >= w.start && (t.dueDate || '') <= w.end).length,
-    completed: tasks.filter(
-      (t) =>
-        t.status === 'Completed' &&
-        (t.dueDate || '') >= w.start &&
-        (t.dueDate || '') <= w.end,
-    ).length,
-  }));
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const weeks = [];
+  for (let startDay = 1; startDay <= lastDay; startDay += 7) {
+    const endDay = Math.min(lastDay, startDay + 6);
+    const start = `${year}-${String(month).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
+    const end = `${year}-${String(month).padStart(2, '0')}-${String(endDay).padStart(2, '0')}`;
+    weeks.push({ label: `Days ${startDay}-${endDay}`, ...countRange(start, end) });
+  }
+  return weeks;
 }
 
+function getTrendHeading(period) {
+  const today = new Date(`${getTodayDateStr()}T00:00:00`);
+  if (period === 'week') {
+    const start = new Date(today); start.setDate(start.getDate() - 6);
+    return `Weekly Daily Task Trends (${new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(start)} – ${new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(today)})`;
+  }
+  if (period === 'year') return `Yearly Monthly Task Trends (${today.getFullYear()})`;
+  return `Monthly Weekly Task Trends (${new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' }).format(today)})`;
+}
 /**
  * Portal 03 — Team Lead Team Analytics Module (Task 3.11).
  * Derives all metrics from shared tasks, employee records, attendance, daily reports,
@@ -109,6 +94,7 @@ export default function TeamAnalyticsPage({
   tasks = [],
   clients = [],
   attendanceRecords = {},
+  submittedReportsByKey = {},
   clientMetrics = [],
   authToken = '',
   onOpenTeamTask,
@@ -158,31 +144,26 @@ export default function TeamAnalyticsPage({
       computeDailyAttendanceSummary(
         scope.teamEmployees,
         attendanceRecords,
-        ATTENDANCE_REFERENCE_TODAY,
+        getTodayDateStr(),
       ),
     [scope.teamEmployees, attendanceRecords],
   );
 
-  const teamDailyReports = useMemo(
-    () =>
-      buildDailyWorkReports({
-        employees: scope.teamEmployees,
-        tasks: scope.scopedTasks,
-        attendanceRecords,
-        reportDate: ATTENDANCE_REFERENCE_TODAY,
-      }),
-    [scope.teamEmployees, scope.scopedTasks, attendanceRecords],
-  );
+  const teamDailyReports = useMemo(() => {
+    const memberIds = new Set(scope.teamEmployees.map((employee) => employee.id));
+    const today = getTodayDateStr();
+    return Object.values(submittedReportsByKey).filter((report) => memberIds.has(report.employeeId) && report.reportDate === today);
+  }, [scope.teamEmployees, submittedReportsByKey]);
 
   const reportRate = useMemo(() => {
-    const total = teamDailyReports.length;
+    const total = computeDailyAttendanceSummary(scope.teamEmployees, attendanceRecords, getTodayDateStr()).workingCount;
     const submitted = teamDailyReports.filter((r) => r.reportStatus === 'Submitted').length;
     return {
       total,
       submitted,
       pct: total > 0 ? Math.round((submitted / total) * 100) : null,
     };
-  }, [teamDailyReports]);
+  }, [teamDailyReports, scope.teamEmployees, attendanceRecords]);
 
   const pendingReviewsCount = useMemo(
     () =>
@@ -208,10 +189,11 @@ export default function TeamAnalyticsPage({
         scope.scopedTasks,
         selectedPeriod || 'month',
       );
-      const monthAtt = getEmployeeMonthAttendance(emp, 2026, 11);
+      const currentDate = new Date(`${getTodayDateStr()}T00:00:00`);
+      const monthAtt = getEmployeeMonthAttendance(emp, currentDate.getFullYear(), currentDate.getMonth());
       const todayAtt = resolveAttendanceRecord(
         emp,
-        ATTENDANCE_REFERENCE_TODAY,
+        getTodayDateStr(),
         attendanceRecords,
       );
       const totalLogged =
@@ -468,11 +450,7 @@ export default function TeamAnalyticsPage({
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                   <span className="font-semibold text-[#292929]">
-                    {selectedPeriod === 'week'
-                      ? 'Weekly Daily Task Trends (Dec 14 – Dec 20)'
-                      : selectedPeriod === 'year'
-                        ? 'Yearly Monthly Task Trends (Aug – Dec 2026)'
-                        : 'Monthly Weekly Task Trends (Dec 2026)'}
+                    {getTrendHeading(selectedPeriod)}
                   </span>
                   <div className="flex items-center gap-3 text-[11px] text-[#52524E]">
                     <span className="inline-flex items-center gap-1.5">

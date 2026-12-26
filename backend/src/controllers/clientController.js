@@ -113,6 +113,15 @@ export const saveClientRecord = async (req, res) => {
         await db.query('ROLLBACK');
         return res.status(409).json({ success: false, message: 'Onboarding requests are created only after a Google Forms response is received.' });
       }
+      if (type === 'client' && payload.onboardingRequestId) {
+        const onboarding = await db.query(`SELECT id,payload FROM client_management_records WHERE id=$1 AND record_type='onboarding' AND deleted=FALSE FOR UPDATE`, [String(payload.onboardingRequestId)]);
+        const requestPayload = onboarding.rows[0]?.payload;
+        if (!requestPayload || requestPayload.submissionStatus !== 'submitted' || requestPayload.approvalStatus === 'Rejected'
+          || String(requestPayload.email || '').toLowerCase() !== String(payload.email || '').toLowerCase()) {
+          await db.query('ROLLBACK');
+          return res.status(409).json({ success: false, message: 'A matching submitted onboarding request is required before provisioning this Client account.' });
+        }
+      }
       isNewClient = type === 'client' && (!previous.rowCount || previous.rows[0].deleted || previous.rows[0].record_type !== 'client');
       if (isNewClient) {
         const normalizedEmail = String(payload.email).trim().toLowerCase();
@@ -134,6 +143,11 @@ export const saveClientRecord = async (req, res) => {
         ON CONFLICT (id) DO UPDATE SET record_type = EXCLUDED.record_type, payload = EXCLUDED.payload, deleted = FALSE, updated_at = NOW()
         RETURNING id, record_type, payload
       `, [id, type, JSON.stringify(payload)]);
+      if (type === 'client' && payload.onboardingRequestId) {
+        await db.query(`UPDATE client_management_records SET payload=jsonb_set(jsonb_set(payload,'{approvalStatus}','"Approved"'::jsonb,TRUE),
+          '{approvedAt}',to_jsonb(NOW()::text),TRUE), updated_at=NOW()
+          WHERE id=$1 AND record_type='onboarding'`, [String(payload.onboardingRequestId)]);
+      }
       await db.query('COMMIT');
     } catch (error) {
       await db.query('ROLLBACK');
