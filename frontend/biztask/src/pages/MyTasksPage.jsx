@@ -21,6 +21,7 @@ import {
   createTask as createTaskApi,
   deleteTask as deleteTaskApi,
   updateTask as updateTaskApi,
+  uploadTaskDeliverable,
 } from '../services/taskService';
 import { buildSubmissionVersions } from '../data/reviewsReportsData';
 import {
@@ -478,7 +479,7 @@ export default function MyTasksPage({
     const deliverableName = payload.attachedFile?.name || 'Deliverable Link';
     const nextVersionNumber = (task.submissionVersions?.length || (task.deliverables?.length ? 1 : 0)) + 1;
     const versionLabel = `v${nextVersionNumber}`;
-    const newDeliverable = {
+    let newDeliverable = {
       id: `del-${Date.now()}`,
       version: versionLabel,
       name: deliverableName,
@@ -502,6 +503,11 @@ export default function MyTasksPage({
 
     if (authToken) {
       try {
+        if (payload.attachedFile?.file) {
+          const storedFile = await uploadTaskDeliverable(authToken, task.id, newDeliverable.id, payload.attachedFile.file);
+          newDeliverable = { ...newDeliverable, storageKey: storedFile.storageKey, type: storedFile.type, fileSize: storedFile.size };
+        }
+        const nextDeliverables = [...(task.deliverables || []), newDeliverable];
         const updated = await updateTaskApi(authToken, task.id, {
           status: 'Submitted',
           progress: 100,

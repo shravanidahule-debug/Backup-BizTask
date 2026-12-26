@@ -185,7 +185,7 @@ export function getEmployeeMonthAttendance(employee, year, monthIndex) {
 
   for (let day = 1; day <= daysInMonth; day += 1) {
     const dow = new Date(year, monthIndex, day).getDay();
-    if (dow !== 0 && dow !== 6) {
+    if (dow !== 0) {
       if (isCurrentDec2026 && day <= 18) {
         loggedWeekdays.push(day);
       } else if (!isCurrentDec2026 && !isFutureMonth) {
@@ -232,7 +232,7 @@ export function getEmployeeMonthAttendance(employee, year, monthIndex) {
   for (let day = 1; day <= daysInMonth; day += 1) {
     const dow = new Date(year, monthIndex, day).getDay();
     let status = 'upcoming';
-    if (dow === 0 || dow === 6) {
+    if (dow === 0) {
       status = 'weekly_off';
     } else if (statusByDay.has(day)) {
       status = statusByDay.get(day);

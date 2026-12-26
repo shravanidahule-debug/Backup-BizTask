@@ -25,7 +25,7 @@ function shiftWorkingDates(anchorDate, daysCount) {
   const cursor = new Date(Date.UTC(y, m - 1, d));
   for (let i = 0; i < daysCount; i += 1) {
     const dow = cursor.getUTCDay();
-    if (dow !== 0 && dow !== 6) {
+    if (dow !== 0) {
       dates.push(cursor.toISOString().slice(0, 10));
     }
     cursor.setUTCDate(cursor.getUTCDate() - 1);

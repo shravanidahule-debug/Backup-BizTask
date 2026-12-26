@@ -60,6 +60,7 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
       name: file.name,
       size: formatFileSize(file.size),
       type: file.type || 'application/octet-stream',
+      file,
       previewUrl: null,
     };
 

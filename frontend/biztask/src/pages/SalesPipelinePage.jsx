@@ -16,7 +16,7 @@ import LeadFormDrawer from '../components/sales/LeadFormDrawer';
 import LeadKanbanBoard from '../components/sales/LeadKanbanBoard';
 import LeadListView from '../components/sales/LeadListView';
 import LeadStageConfirmModal from '../components/sales/LeadStageConfirmModal';
-import { createLead as createLeadRequest, updateLead as updateLeadRequest } from '../services/leadService';
+import { createLead as createLeadRequest, sendLeadOnboardingInvitation, updateLead as updateLeadRequest } from '../services/leadService';
 import {
   computePipelineMetrics,
   getEligibleSalesReps,
@@ -697,9 +697,17 @@ export default function SalesPipelinePage({
         onRequestStageChange={handleRequestStageChange}
         onScheduleFollowUp={handleScheduleFollowUp}
         onAddNote={handleAddInternalNote}
-        onNavigateOnboarding={() => {
-          setSelectedLeadId(null);
-          onNavigateClientOnboarding();
+        onNavigateOnboarding={async () => {
+          if (!apiToken) {
+            setFeedback({ type: 'error', message: 'Sign in to the backend before sending an onboarding invitation.' });
+            return;
+          }
+          try {
+            await sendLeadOnboardingInvitation(apiToken, selectedLead.id);
+            await onNavigateClientOnboarding();
+          } catch (error) {
+            setFeedback({ type: 'error', message: error.message || 'Failed to send onboarding invitation.' });
+          }
         }}
       />
 

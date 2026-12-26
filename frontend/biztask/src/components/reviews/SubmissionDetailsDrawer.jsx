@@ -11,6 +11,7 @@ import {
   IconPaperclip,
 } from '../icons/NavIcons';
 import ReviewDecisionConfirmModal from './ReviewDecisionConfirmModal';
+import { downloadTaskDeliverable, fetchTaskDeliverable } from '../../services/taskService';
 
 /**
  * Structured right-side drawer displaying task description, instructions, employee submission,
@@ -25,6 +26,7 @@ export default function SubmissionDetailsDrawer({
   useDirectReviewActions = false,
   viewerRole = 'reviewer',
   onEmployeeResubmit = null,
+  authToken = '',
 }) {
   if (!review) return null;
   return (
@@ -37,6 +39,7 @@ export default function SubmissionDetailsDrawer({
       useDirectReviewActions={useDirectReviewActions}
       viewerRole={viewerRole}
       onEmployeeResubmit={onEmployeeResubmit}
+      authToken={authToken}
     />
   );
 }
@@ -49,11 +52,17 @@ function SubmissionDetailsDrawerContent({
   useDirectReviewActions,
   viewerRole,
   onEmployeeResubmit,
+  authToken,
 }) {
   const [reviewComment, setReviewComment] = useState('');
   const [commentError, setCommentError] = useState('');
   const [previewDeliverableId, setPreviewDeliverableId] = useState(null);
   const [downloadNotice, setDownloadNotice] = useState('');
+  const [downloadError, setDownloadError] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [downloadingDeliverableId, setDownloadingDeliverableId] = useState(null);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false); // Collapsed by default
   const [expandedVersionId, setExpandedVersionId] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
@@ -75,6 +84,59 @@ function SubmissionDetailsDrawerContent({
   const employeeInitials =
     review.employeeInitials || buildInitials(review.employeeName);
   const versionsDesc = [...(review.submissionVersions || [])].reverse();
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    setPreviewUrl('');
+    setPreviewError('');
+    if (!previewDeliverableId) return undefined;
+    const deliverable = review.deliverables.find((item) => item.id === previewDeliverableId);
+    if (!deliverable?.storageKey) {
+      setPreviewError('This submission has no stored file. It may have been submitted before file storage was enabled.');
+      return undefined;
+    }
+    if (!/\.pdf$/i.test(deliverable.name || '') && deliverable.type !== 'application/pdf') {
+      setPreviewError('Inline preview is available for PDF files. Download this file to open it.');
+      return undefined;
+    }
+    if (!authToken) {
+      setPreviewError('Sign in again to preview this file.');
+      return undefined;
+    }
+    setIsPreviewLoading(true);
+    fetchTaskDeliverable(authToken, review.task.id, deliverable.id, { preview: true })
+      .then((blob) => {
+        if (!active) return;
+        if (blob.type && blob.type !== 'application/pdf') throw new Error('The stored file is not a PDF.');
+        objectUrl = window.URL.createObjectURL(blob);
+        setPreviewUrl(objectUrl);
+      })
+      .catch((error) => {
+        if (active) setPreviewError(error.message || 'Failed to load PDF preview.');
+      })
+      .finally(() => {
+        if (active) setIsPreviewLoading(false);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) window.URL.revokeObjectURL(objectUrl);
+    };
+  }, [previewDeliverableId, review.deliverables, review.task.id, authToken]);
+
+  const handleDownloadDeliverable = async (deliverable) => {
+    setDownloadingDeliverableId(deliverable.id);
+    setDownloadNotice('');
+    setDownloadError('');
+    try {
+      await downloadTaskDeliverable(authToken, review.task.id, deliverable);
+      setDownloadNotice(`Downloaded ${deliverable.name}.`);
+    } catch (error) {
+      setDownloadError(error.message || `Failed to download ${deliverable.name}.`);
+    } finally {
+      setDownloadingDeliverableId(null);
+    }
+  };
 
   const handleActionClick = (decisionType) => {
     if (isSelfSubmission) {
@@ -237,6 +299,7 @@ function SubmissionDetailsDrawerContent({
                 {downloadNotice && (
                   <span className="text-[11px] font-medium text-[#1F4A2E]">{downloadNotice}</span>
                 )}
+                {downloadError && <span role="alert" className="text-[11px] font-medium text-[#8E2A2A]">{downloadError}</span>}
               </div>
 
               {review.deliverables.length > 0 ? (
@@ -292,24 +355,37 @@ function SubmissionDetailsDrawerContent({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setDownloadNotice(`File download is currently unavailable for ${del.name}.`);
-                                setTimeout(() => setDownloadNotice(''), 3000);
-                              }}
-                              className="h-[30px] rounded-[8px] bg-[#292929] px-3 text-[11px] font-medium text-white hover:bg-[#3A3A3A] cursor-pointer"
+                              onClick={() => handleDownloadDeliverable(del)}
+                              disabled={downloadingDeliverableId === del.id}
+                              className="h-[30px] rounded-[8px] bg-[#292929] px-3 text-[11px] font-medium text-white hover:bg-[#3A3A3A] disabled:opacity-50 cursor-pointer"
                             >
-                              Download
+                              {downloadingDeliverableId === del.id ? 'Downloading…' : 'Download'}
                             </button>
                           </div>
                         </div>
 
                         {isPreviewOpen && (
-                          <div className="rounded-[10px] border border-[#E4E1E0] bg-[#F8F8F6] p-3 text-[11px] text-[#52524E]">
+                          <div className="hidden rounded-[10px] border border-[#E4E1E0] bg-[#F8F8F6] p-3 text-[11px] text-[#52524E]">
                             <p className="font-semibold text-[#292929]">Deliverable File Preview</p>
                             <p className="mt-1">
                               Asset: <span className="font-medium text-[#292929]">{del.name}</span> ·
                               Author: {del.submittedBy}. File preview is currently unavailable.
                             </p>
+                          </div>
+                        )}
+                        {isPreviewOpen && (
+                          <div className="overflow-hidden rounded-[10px] border border-[#E4E1E0] bg-[#F8F8F6]">
+                            <div className="border-b border-[#E4E1E0] px-3 py-2 text-[11px] text-[#52524E]">
+                              <p className="font-semibold text-[#292929]">Deliverable File Preview</p>
+                              <p className="mt-0.5">{del.name} · {del.submittedBy}</p>
+                            </div>
+                            {isPreviewLoading ? (
+                              <p className="p-4 text-[12px] text-[#52524E]">Loading PDF preview…</p>
+                            ) : previewError ? (
+                              <p role="alert" className="p-4 text-[12px] text-[#8E2A2A]">{previewError}</p>
+                            ) : previewUrl ? (
+                              <iframe title={`PDF preview: ${del.name}`} src={previewUrl} className="h-[min(68vh,720px)] w-full bg-white" />
+                            ) : null}
                           </div>
                         )}
                       </li>

@@ -22,7 +22,7 @@ import {
   isTaskOverdue,
   MOCK_REFERENCE_TODAY,
 } from '../data/taskManagementData';
-import { updateTask as updateTaskApi } from '../services/taskService';
+import { updateTask as updateTaskApi, uploadTaskDeliverable } from '../services/taskService';
 
 const TABS = [
   { id: 'pending-submissions', label: 'Pending Submissions' },
@@ -174,7 +174,7 @@ export default function EmployeeSubmissionsPage({
     const nextVersionNumber = existingVersions.length + 1;
     const versionLabel = `v${nextVersionNumber}`;
 
-    const newDeliverable = {
+    let newDeliverable = {
       id: `del-${Date.now()}`,
       version: versionLabel,
       name: deliverableName,
@@ -198,6 +198,11 @@ export default function EmployeeSubmissionsPage({
 
     if (authToken) {
       try {
+        if (payload.attachedFile?.file) {
+          const storedFile = await uploadTaskDeliverable(authToken, task.id, newDeliverable.id, payload.attachedFile.file);
+          newDeliverable = { ...newDeliverable, storageKey: storedFile.storageKey, type: storedFile.type, fileSize: storedFile.size };
+        }
+        const nextDeliverables = [...(task.deliverables || []), newDeliverable];
         const updated = await updateTaskApi(authToken, task.id, {
           status: 'Submitted',
           progress: 100,

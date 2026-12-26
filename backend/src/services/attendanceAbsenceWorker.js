@@ -14,18 +14,23 @@ let workerInterval = null;
 let policyInitialized = null;
 
 export function getAttendancePolicyConfig() {
-  const workingDaysRaw = process.env.ATTENDANCE_WORKING_DAYS || '1,2,3,4,5';
+  const workingDaysRaw = process.env.ATTENDANCE_WORKING_DAYS || '1,2,3,4,5,6';
   const workingDays = new Set(
     workingDaysRaw
       .split(',')
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
   );
+  if (workingDays.size === 0) {
+    [1, 2, 3, 4, 5].forEach((day) => workingDays.add(day));
+  }
+  workingDays.delete(0);
+  workingDays.add(6);
   return {
     timezone: ORG_TIMEZONE,
     lateCutoff: process.env.ATTENDANCE_LATE_CUTOFF || '09:45',
     absentCutoff: process.env.ATTENDANCE_ABSENT_CUTOFF || '18:00',
-    workingDays: workingDays.size > 0 ? workingDays : new Set([1, 2, 3, 4, 5]),
+    workingDays: workingDays.size > 0 ? workingDays : new Set([1, 2, 3, 4, 5, 6]),
   };
 }
 

@@ -6,6 +6,7 @@ import { awardPerformancePoints, SCORE_WEIGHTS } from '../services/performanceSe
 import { emitDomainEvent, SOCKET_EVENTS } from '../services/socketService.js';
 import pool from '../config/postgres.js';
 import { formatPgDate, getOrgToday, isValidDateString } from '../utils/orgDateTime.js';
+import { deleteTaskDeliverable, readTaskDeliverable, saveTaskDeliverable, sanitizeDeliverableName } from '../services/taskDeliverableStorage.js';
 
 let extraColumnsReady;
 const ensureTaskExtraColumns = () =>
@@ -215,6 +216,98 @@ const getTaskScope = (user) => {
       AND LOWER(scoped_client.payload->>'email')=LOWER(scoped_user.email)
       AND (task."clientCode"=scoped_client.id OR task."clientId"::text=scoped_client.id OR LOWER(task."clientName")=LOWER(scoped_client.payload->>'companyName')))`, params: [user.id] };
   return { clause: 'FALSE', params: [] };
+};
+
+export const uploadTaskDeliverable = async (req, res) => {
+  let savedFile = null;
+  try {
+    if (req.user?.role !== 'employee') {
+      return res.status(403).json({ success: false, message: 'Only the assigned employee can upload task deliverables.' });
+    }
+    const lookup = String(req.params.id || '').trim();
+    const deliverableId = String(req.headers['x-deliverable-id'] || '').trim();
+    const originalName = String(req.headers['x-file-name'] || '').trim();
+    if (!deliverableId || !originalName || !Buffer.isBuffer(req.body)) {
+      return res.status(400).json({ success: false, message: 'A file, filename, and deliverable ID are required.' });
+    }
+    const scope = getTaskScope(req.user);
+    const taskRes = await pool.query(
+      `SELECT task.* FROM tasks task WHERE (task.id::text=$${scope.params.length + 1} OR task."taskId"=$${scope.params.length + 1}) AND ${scope.clause} LIMIT 1`,
+      [...scope.params, lookup],
+    );
+    if (!taskRes.rowCount) return res.status(404).json({ success: false, message: 'Task not found or access denied.' });
+    const task = taskRes.rows[0];
+    if (!task.isPersonal && String(task.assignedEmployee || '').toLowerCase() !== String(req.user.username || '').toLowerCase()) {
+      return res.status(403).json({ success: false, message: 'Only the employee assigned to this task can upload its deliverables.' });
+    }
+    const existingDeliverables = Array.isArray(task.deliverables) ? task.deliverables : [];
+    if (existingDeliverables.some((item) => String(item.id) === deliverableId)) {
+      return res.status(409).json({ success: false, message: 'This deliverable has already been uploaded.' });
+    }
+
+    let decodedName;
+    try {
+      decodedName = decodeURIComponent(originalName);
+    } catch {
+      return res.status(400).json({ success: false, message: 'The uploaded filename is invalid.' });
+    }
+    savedFile = await saveTaskDeliverable({
+      originalName: decodedName,
+      mimeType: req.headers['content-type'],
+      buffer: req.body,
+    });
+    const deliverable = {
+      id: deliverableId,
+      name: savedFile.originalName,
+      size: savedFile.fileSize,
+      type: savedFile.mimeType,
+      storageKey: savedFile.storedKey,
+      submittedBy: req.user.username || 'Employee',
+      date: new Date().toISOString().slice(0, 10),
+    };
+    const updated = await pool.query(
+      `UPDATE tasks SET deliverables=$2::jsonb, "updatedAt"=NOW() WHERE id=$1 RETURNING id`,
+      [task.id, JSON.stringify([...existingDeliverables, deliverable])],
+    );
+    if (!updated.rowCount) throw new Error('Task was not updated with the uploaded file.');
+    return res.status(201).json({ success: true, deliverable });
+  } catch (error) {
+    if (savedFile?.storedKey) await deleteTaskDeliverable(savedFile.storedKey).catch(() => {});
+    console.error('Upload task deliverable error:', error.message);
+    return res.status(error.status || 500).json({ success: false, message: error.message || 'Failed to store task deliverable.' });
+  }
+};
+
+export const downloadTaskDeliverable = async (req, res) => {
+  try {
+    if (!['super_admin', 'admin', 'team_lead'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only authorized reviewers can access submitted task files.' });
+    }
+    const lookup = String(req.params.id || '').trim();
+    const deliverableId = String(req.params.deliverableId || '').trim();
+    const scope = getTaskScope(req.user);
+    const result = await pool.query(
+      `SELECT task.* FROM tasks task WHERE (task.id::text=$${scope.params.length + 1} OR task."taskId"=$${scope.params.length + 1}) AND ${scope.clause} LIMIT 1`,
+      [...scope.params, lookup],
+    );
+    if (!result.rowCount) return res.status(404).json({ success: false, message: 'Task not found or access denied.' });
+    const deliverables = Array.isArray(result.rows[0].deliverables) ? result.rows[0].deliverables : [];
+    const deliverable = deliverables.find((item) => String(item.id) === deliverableId);
+    if (!deliverable?.storageKey) return res.status(404).json({ success: false, message: 'The submitted file is not available in storage.' });
+    const buffer = await readTaskDeliverable(deliverable.storageKey);
+    const fileName = sanitizeDeliverableName(deliverable.name);
+    const fallbackName = fileName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+    const isInline = req.query.preview === '1' && deliverable.type === 'application/pdf';
+    res.setHeader('Content-Type', deliverable.type || 'application/octet-stream');
+    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
+  } catch (error) {
+    if (error.code === 'ENOENT') return res.status(404).json({ success: false, message: 'The submitted file is missing from storage.' });
+    console.error('Download task deliverable error:', error.message);
+    return res.status(error.status || 500).json({ success: false, message: error.message || 'Failed to retrieve submitted file.' });
+  }
 };
 
 // GET: All tasks

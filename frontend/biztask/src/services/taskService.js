@@ -51,6 +51,44 @@ export const updateTask = async (token, taskId, payload) => {
   return data.task;
 };
 
+export const uploadTaskDeliverable = async (token, taskId, deliverableId, file) => {
+  const response = await fetch(`${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/deliverables/file`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': file.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+      'X-Deliverable-Id': deliverableId,
+    },
+    body: file,
+  });
+  const data = await parseJsonSafe(response);
+  if (!response.ok || !data.success) throw new Error(data.message || `Unable to upload deliverable (HTTP ${response.status}).`);
+  return data.deliverable;
+};
+
+export const fetchTaskDeliverable = async (token, taskId, deliverableId, { preview = false } = {}) => {
+  const url = `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/deliverables/${encodeURIComponent(deliverableId)}/file${preview ? '?preview=1' : ''}`;
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    const data = await parseJsonSafe(response);
+    throw new Error(data.message || `Unable to retrieve submitted file (HTTP ${response.status}).`);
+  }
+  return response.blob();
+};
+
+export const downloadTaskDeliverable = async (token, taskId, deliverable) => {
+  const blob = await fetchTaskDeliverable(token, taskId, deliverable.id);
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = deliverable.name || 'deliverable';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
+};
+
 export const submitClientTaskReview = async (token, taskId, payload) => {
   const response = await fetch(`${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/client-review`, {
     method: 'PATCH',

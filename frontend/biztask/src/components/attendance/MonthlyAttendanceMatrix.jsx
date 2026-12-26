@@ -71,7 +71,7 @@ export default function MonthlyAttendanceMatrix({
       cols.push({
         day: d,
         weekday: WEEKDAY_SINGLE[dow],
-        isWeekend: dow === 0 || dow === 6,
+        isWeekend: dow === 0,
         dateStr: `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
       });
     }

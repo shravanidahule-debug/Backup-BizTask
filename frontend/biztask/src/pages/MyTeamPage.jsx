@@ -18,6 +18,7 @@ import {
   IconTasks,
 } from '../components/icons/NavIcons';
 import TeamTaskAssignmentDrawer from '../components/tasks/TeamTaskAssignmentDrawer';
+import { updateTask as updateTaskApi } from '../services/taskService';
 import {
   ATTENDANCE_REFERENCE_TODAY,
   ATTENDANCE_STATUS_OPTIONS,
@@ -47,6 +48,7 @@ function formatTimestampNow() {
 export default function MyTeamPage({
   role,
   user,
+  authToken = '',
   teams = [],
   employees = [],
   tasks = [],
@@ -215,58 +217,41 @@ export default function MyTeamPage({
     setAvailabilityFilter('all');
   };
 
-  const handleAssignFromTeam = (task, employee, additionalInstructions) => {
+  const handleAssignFromTeam = async (task, employee, additionalInstructions) => {
     const nowLabel = formatTimestampNow();
-    onTasksChange((prev) =>
-      prev.map((item) => {
-        if (item.id !== task.id) return item;
-        const nextInstructions = additionalInstructions
-          ? item.instructions
-            ? `${item.instructions}\nTeam Lead Note: ${additionalInstructions}`
-            : additionalInstructions
-          : item.instructions;
-        return {
-          ...item,
-          assignedEmployee: employee.fullName,
-          instructions: nextInstructions,
-          assignmentHistory: [
-            ...(item.assignmentHistory || []),
-            {
-              id: `asg-${Date.now()}`,
-              fromAssignee: null,
-              toAssignee: employee.fullName,
-              assignedBy: leadName,
-              reason: additionalInstructions || 'Assigned from My Team directory',
-              timestamp: nowLabel,
-            },
-          ],
-          timeline: [
-            ...(item.timeline || []),
-            {
-              id: `tl-${Date.now()}`,
-              text: `${leadName} (Team Lead) assigned ${item.id} to ${employee.fullName}.`,
-              timestamp: nowLabel,
-            },
-          ],
-        };
-      }),
-    );
+    try {
+      if (!authToken) throw new Error('Your session has expired. Sign in again to assign tasks.');
+      const updatedTask = await updateTaskApi(authToken, task.id, {
+        assignedEmployee: employee.fullName,
+        timeline: [
+          ...(task.timeline || []),
+          {
+            id: `tl-${Date.now()}`,
+            text: `${leadName} (Team Lead) assigned ${task.id} to ${employee.fullName}.${additionalInstructions ? ` Note: ${additionalInstructions}` : ''}`,
+            timestamp: nowLabel,
+          },
+        ],
+      });
+      onTasksChange((prev) => prev.map((item) => item.id === updatedTask.id ? updatedTask : item));
 
-    onLogActivity?.({
-      module: 'Team Management',
-      moduleRouteId: 'teams',
-      activityType: 'Assignment & Workflow',
-      actionDescription: `${leadName} delegated ${task.id} to ${employee.fullName} from My Team.`,
-      relatedEntityId: task.id,
-      outcome: 'Success',
-      updatedValues: { assignedEmployee: employee.fullName },
-    });
+      onLogActivity?.({
+        module: 'Team Management',
+        moduleRouteId: 'teams',
+        activityType: 'Assignment & Workflow',
+        actionDescription: `${leadName} delegated ${task.id} to ${employee.fullName} from My Team.`,
+        relatedEntityId: task.id,
+        outcome: 'Success',
+        updatedValues: { assignedEmployee: employee.fullName },
+      });
 
-    setAssignState({ isOpen: false, employee: null });
-    setFeedback({
-      type: 'success',
-      message: `${task.id} assigned to ${employee.fullName}. Employee workload updated (${getEmployeeActiveTaskCount(tasks, employee.fullName) + 1} active tasks).`,
-    });
+      setAssignState({ isOpen: false, employee: null });
+      setFeedback({
+        type: 'success',
+        message: `${task.id} assigned to ${employee.fullName}. Employee workload updated (${getEmployeeActiveTaskCount(tasks, employee.fullName) + 1} active tasks).`,
+      });
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || 'Unable to assign task.' });
+    }
   };
 
   return (

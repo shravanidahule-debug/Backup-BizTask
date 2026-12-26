@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getTodayDateStr } from './utils/dateTime';
 import DashboardLayout from './components/layout/DashboardLayout';
+import ToastNotification from './components/ui/ToastNotification';
 import ModulePlaceholder from './components/placeholders/ModulePlaceholder';
 import {
   buildPortalPath,
@@ -175,6 +176,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
   const [viewType, setViewType] = useState(initialPortal.viewType);
   const [activeRole, setActiveRole] = useState(initialPortal.initialRole);
   const [routeGuardNotice, setRouteGuardNotice] = useState(initialPortal.unauthorizedRoute);
+  const [onboardingInviteFeedback, setOnboardingInviteFeedback] = useState(null);
   const { portalLabel, items: navItems } = getPortalNavigation(activeRole);
 
   const [activeItemId, setActiveItemId] = useState(initialPortal.initialItemId);
@@ -1510,6 +1512,10 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
       onOpenProfile={() => navigateTo(PROFILE_VIEW_ID)}
       onLogout={handleLogout}
     >
+      <ToastNotification
+        feedback={onboardingInviteFeedback}
+        onDismiss={() => setOnboardingInviteFeedback(null)}
+      />
       {backendSession?.token && (socketStatus === 'reconnecting' || socketStatus === 'disconnected' || socketStatus === 'error') && (
         <div
           role="status"
@@ -1982,6 +1988,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
           <MyTeamPage
             role={activeRole}
             user={currentUser}
+            authToken={backendSession?.token || ''}
             teams={sharedTeams}
             employees={sharedEmployees}
             tasks={sharedTasks}
@@ -2398,9 +2405,13 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
             });
             return request;
           }}
-          onNavigateClientOnboarding={() =>
-            navigateTo('clients', { initialTab: 'onboarding' })
-          }
+          onNavigateClientOnboarding={async () => {
+            setOnboardingInviteFeedback({
+              type: 'success',
+              message: 'Invitation request was accepted by the email service. Delivery is not yet confirmed.',
+            });
+            navigateTo('clients', { initialTab: 'onboarding' });
+          }}
         />
       ) : !isProfileView && activeItem.id === 'meetings' ? (
         <MeetingsPage

@@ -627,6 +627,7 @@ export default function ReviewsReportsPage({
       {/* Drawers & Export Modal */}
       <SubmissionDetailsDrawer
         review={selectedReview}
+        authToken={apiToken}
         onClose={() => setSelectedReviewTaskId(null)}
         onApplyReviewDecision={handleApplyReviewDecision}
       />

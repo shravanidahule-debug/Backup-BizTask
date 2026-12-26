@@ -18,3 +18,5 @@ export const fetchLeads = (token) => request(token, '/');
 export const createLead = (token, lead) => request(token, '/', { method: 'POST', body: JSON.stringify(lead) });
 export const updateLead = (token, lead) => request(token, `/${encodeURIComponent(lead.id)}`, { method: 'PATCH', body: JSON.stringify(lead) });
 export const updateLeadStage = (token, id, stage) => request(token, `/${encodeURIComponent(id)}/stage`, { method: 'PATCH', body: JSON.stringify({ stage }) });
+export const sendLeadOnboardingInvitation = (token, id) =>
+  request(token, `/${encodeURIComponent(id)}/onboarding-invitation`, { method: 'POST' });

@@ -234,15 +234,11 @@ export function buildInitialAttendanceRecords(employees) {
  */
 export function resolveAttendanceRecord(employee, dateStr, attendanceRecords) {
   const key = `${employee.id}_${dateStr}`;
-  if (attendanceRecords[key]) {
-    return attendanceRecords[key];
-  }
-
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   const dow = dt.getUTCDay();
 
-  if (dow === 0 || dow === 6) {
+  if (dow === 0) {
     return {
       key,
       employeeId: employee.id,
@@ -251,12 +247,16 @@ export function resolveAttendanceRecord(employee, dateStr, attendanceRecords) {
       checkIn: '',
       checkOut: '',
       photoStatus: 'not_required',
-      photoNote: 'Scheduled weekend off.',
+      photoNote: 'Scheduled Sunday weekly off.',
       gpsZone: 'Not applicable',
       reportStatus: 'Not Required',
       confirmedPolicy: true,
-      sourceNote: 'Standard Saturday/Sunday weekly off.',
+      sourceNote: 'Sunday weekly off.',
     };
+  }
+
+  if (attendanceRecords[key] && !(dow === 6 && attendanceRecords[key].status === 'Weekly Off')) {
+    return attendanceRecords[key];
   }
 
   if (dateStr > ATTENDANCE_REFERENCE_TODAY) {
@@ -314,6 +314,10 @@ export function getSyncedEmployeeMonthData(employee, year, monthIndex, attendanc
   const updatedDays = base.days.map((entry) => {
     const dateStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(entry.day).padStart(2, '0')}`;
     const override = attendanceRecords[`${employee.id}_${dateStr}`];
+    const weekday = new Date(Date.UTC(year, monthIndex, entry.day)).getUTCDay();
+    if (weekday === 0 || (weekday === 6 && override?.status === 'Weekly Off')) {
+      return { ...entry, recordStatus: POPOVER_KEY_TO_LABEL[entry.status] || 'Unrecorded' };
+    }
     if (override) {
       return {
         ...entry,

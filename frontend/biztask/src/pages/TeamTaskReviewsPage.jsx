@@ -695,6 +695,7 @@ export default function TeamTaskReviewsPage({
       {/* 6. Review Submission Drawer */}
       <SubmissionDetailsDrawer
         review={selectedReview}
+        authToken={apiToken}
         onClose={handleCloseDrawer}
         onApplyReviewDecision={handleApplyReviewDecision}
         currentReviewerName={leadName}
