@@ -1964,6 +1964,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
         ) : !isProfileView && activeItem.id === 'my-tasks' ? (
           <MyTasksPage
             user={currentUser}
+            authToken={backendSession?.token || ''}
             tasks={sharedTasks}
             initialTaskId={openTaskIdSignal}
             onTasksChange={setSharedTasks}

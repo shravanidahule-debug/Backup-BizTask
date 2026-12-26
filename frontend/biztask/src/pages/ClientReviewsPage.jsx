@@ -98,7 +98,7 @@ export default function ClientReviewsPage({
 
     const trimmed = feedbackText.trim();
     if ((decision === 'changes' || decision === 'reject') && trimmed.length < (apiToken ? 10 : 5)) {
-      setFeedbackError(apiToken ? 'Provide at least 10 characters of feedback when requesting changes.' : 'Please provide clear feedback when requesting changes or rejecting.');
+      setFeedbackError(apiToken ? 'Provide at least 10 characters of feedback when requesting changes or rejecting.' : 'Please provide clear feedback when requesting changes or rejecting.');
       return;
     }
 
@@ -118,7 +118,7 @@ export default function ClientReviewsPage({
     setIsSavingDecision(true);
     try {
       if (apiToken) {
-        const updated = await submitClientTaskReview(apiToken, task.id, { decision: decision === 'approve' ? 'approve' : 'changes', note: noteText });
+        const updated = await submitClientTaskReview(apiToken, task.id, { decision: decision === 'approve' ? 'approve' : decision, note: noteText });
         onTasksChange((prev) => prev.map((item) => item.id === updated.id ? updated : item));
       } else {
         onTasksChange((prev) =>
@@ -331,6 +331,11 @@ export default function ClientReviewsPage({
                 <div>
                   <h3 className="text-[15px] font-semibold text-[#292929]">{rev.title}</h3>
                   <p className="text-[11px] text-[#666662]">{rev.projectName}</p>
+                  <p className="mt-1 text-[11px] text-[#52524E]">
+                    Employee: <span className="font-medium text-[#292929]">{rev.task.assignedEmployee || 'Not assigned'}</span>
+                    <span className="mx-1.5 text-[#A5A5A0]">·</span>
+                    Team Lead: <span className="font-medium text-[#292929]">{rev.task.teamLeadName || 'Team Lead'}</span>
+                  </p>
                 </div>
 
                 <div className="flex items-center justify-between rounded-[10px] border border-[#E4E1E0] bg-[#F8F8F6] px-3 py-2 text-[11px] text-[#52524E]">
@@ -403,6 +408,33 @@ export default function ClientReviewsPage({
               <p className="rounded-[12px] border border-[#E4E1E0] bg-[#F8F8F6]/70 p-3.5 text-[#292929] leading-relaxed">
                 {selectedReview.description}
               </p>
+
+              <section className="grid grid-cols-2 gap-2 rounded-[12px] border border-[#E4E1E0] bg-[#F8F8F6]/70 p-3.5">
+                <div>
+                  <span className="text-[#6E6E6B]">Assigned Employee</span>
+                  <p className="font-semibold text-[#292929]">{selectedReview.task.assignedEmployee || 'Not assigned'}</p>
+                </div>
+                <div>
+                  <span className="text-[#6E6E6B]">Team Lead</span>
+                  <p className="font-semibold text-[#292929]">{selectedReview.task.teamLeadName || 'Team Lead'}</p>
+                </div>
+                <div>
+                  <span className="text-[#6E6E6B]">Approval Status</span>
+                  <p className="font-semibold text-[#292929]">{selectedReview.task.status}</p>
+                </div>
+                <div>
+                  <span className="text-[#6E6E6B]">Due Date</span>
+                  <p className="font-semibold text-[#292929]">{selectedReview.task.dueDate || 'Not set'}</p>
+                </div>
+                <div>
+                  <span className="text-[#6E6E6B]">Submitted</span>
+                  <p className="font-semibold text-[#292929]">{selectedReview.submittedAt || 'Not available'}</p>
+                </div>
+                <div>
+                  <span className="text-[#6E6E6B]">Last Updated</span>
+                  <p className="font-semibold text-[#292929]">{selectedReview.task.updatedAt ? new Date(selectedReview.task.updatedAt).toLocaleDateString() : 'Not available'}</p>
+                </div>
+              </section>
 
               {/* Deliverables */}
               <section className="space-y-2">

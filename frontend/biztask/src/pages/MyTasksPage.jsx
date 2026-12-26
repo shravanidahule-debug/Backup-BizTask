@@ -27,7 +27,6 @@ import { buildSubmissionVersions } from '../data/reviewsReportsData';
 import {
   canSelfApprovePersonalTask,
   getDefaultTaskProgress,
-  getPersonalTasksForUser,
   getTaskAssignedBy,
   isTaskOverdue,
   MOCK_REFERENCE_TODAY,
@@ -89,7 +88,7 @@ export default function MyTasksPage({
   onTasksChange,
   onLogActivity,
 }) {
-  const currentAssignee = user?.name || '';
+  const currentAssignee = user?.name || user?.fullName || '';
 
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'today' | 'upcoming' | 'overdue'
   const [scopeFilter, setScopeFilter] = useState('all'); // 'all' | 'assigned' | 'personal'
@@ -109,10 +108,26 @@ export default function MyTasksPage({
   const [isSavingPersonal, setIsSavingPersonal] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState(null);
 
-  // Strictly personally assigned tasks + employee's private personal tasks
+  // Employee tasks are assigned by employee name. Team Lead intake tasks are
+  // assigned by the Team Lead's user ID (with employee-code/name fallbacks for
+  // older task rows); once assigned to an employee they leave the lead inbox.
   const personalTasks = useMemo(
-    () => getPersonalTasksForUser(tasks, currentAssignee),
-    [tasks, currentAssignee],
+    () => {
+      const ownIds = new Set([user?.id, user?.linkedEmployeeId].filter(Boolean).map(String));
+      return tasks.filter((task) => {
+        const assignedToCurrentUser = task.assignedEmployee === currentAssignee ||
+          (task.assignedEmployeeId && ownIds.has(String(task.assignedEmployeeId)));
+        if (assignedToCurrentUser) return true;
+        if (task.isPersonal && String(task.ownerUserId || '') === String(user?.id || '')) return true;
+        if (user?.role !== 'team_lead') return false;
+
+        const assignedToTeamLead = [task.teamLeadUserId, task.teamLeadId]
+          .some((id) => id && ownIds.has(String(id))) ||
+          String(task.teamLeadName || '').trim().toLowerCase() === currentAssignee.trim().toLowerCase();
+        return assignedToTeamLead && (!task.assignedEmployee || task.assignedEmployee === currentAssignee);
+      });
+    },
+    [tasks, user, currentAssignee],
   );
 
   // KPI metrics calculated directly from personal tasks
@@ -939,6 +954,11 @@ export default function MyTasksPage({
                     <h3 className="text-[14px] font-semibold leading-snug text-[#292929]">
                       {task.title}
                     </h3>
+                    {task.description && (
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#666662]">
+                        {task.description}
+                      </p>
+                    )}
                     <p className="mt-1 text-[12px] text-[#666662]">
                       {task.clientName || 'Internal BizLeap'}
                       {task.projectName ? ` · ${task.projectName}` : ''}

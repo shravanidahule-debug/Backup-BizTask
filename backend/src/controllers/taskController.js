@@ -83,12 +83,16 @@ const mapTaskRow = (row) => ({
   title: row.title,
   description: row.description || '',
   department: row.department,
-  clientId: row.clientId || row.clientCode || null,
+  // Client portal accounts are linked to client_management_records IDs. Keep
+  // the original task client code as the public ID; the relational client UUID
+  // can be different and is used only for internal database joins.
+  clientId: row.clientCode || row.clientId || null,
   clientName: row.clientName || (row.clientId || row.clientCode ? 'Client' : null),
   projectId: row.projectId || row.projectCode || '',
   projectName: row.projectName || '',
   teamId: row.teamId || null,
   teamLeadId: row.teamLeadCode || row.teamLeadId,
+  teamLeadUserId: row.teamLeadId || null,
   teamLeadName: row.teamLeadName || 'Team Lead',
   assignedEmployee: row.assignedEmployee || null,
   assignedEmployeeId: row.assignedEmployeeId || null,
@@ -786,7 +790,9 @@ export const updateTask = async (req, res) => {
         : existing.clientCode;
     const nextClientId =
       body.clientId !== undefined
-        ? await resolveOptionalUuid('clients', body.clientId)
+        ? body.clientId
+          ? (await resolveOptionalUuid('clients', body.clientId)) || existing.clientId
+          : null
         : existing.clientId;
     const nextClientName =
       body.clientName !== undefined
@@ -1086,8 +1092,8 @@ export const submitClientTaskReview = async (req, res) => {
   if (req.user?.role !== 'client') return res.status(403).json({ success: false, message: 'Client access is required.' });
   const decision = String(req.body?.decision || '');
   const note = String(req.body?.note || '').trim();
-  if (!['approve', 'changes'].includes(decision)) return res.status(400).json({ success: false, message: 'Choose approve or request changes.' });
-  if (decision === 'changes' && note.length < 10) return res.status(400).json({ success: false, message: 'Provide at least 10 characters of feedback when requesting changes.' });
+  if (!['approve', 'changes', 'reject'].includes(decision)) return res.status(400).json({ success: false, message: 'Choose approve, request changes, or reject.' });
+  if (decision !== 'approve' && note.length < 10) return res.status(400).json({ success: false, message: 'Provide at least 10 characters of feedback when requesting changes or rejecting.' });
   try {
     await ensureTaskExtraColumns();
     const lookup = String(req.params.id || '').trim();
@@ -1099,15 +1105,15 @@ export const submitClientTaskReview = async (req, res) => {
     const nextStatus = decision === 'approve' ? 'completed' : 'changes_requested';
     const timestamp = new Date().toISOString();
     const history = Array.isArray(existing.reviewHistory) ? existing.reviewHistory : [];
-    const decisionLabel = decision === 'approve' ? 'Approved' : 'Changes Requested';
+    const decisionLabel = decision === 'approve' ? 'Approved' : decision === 'reject' ? 'Rejected' : 'Changes Requested';
     const updated = await pool.query(`UPDATE tasks SET status=$2, progress=$3, "clientChangesRequested"=$4,
       "reviewHistory"=$5::jsonb, timeline=$6::jsonb, "updatedAt"=NOW()
-      WHERE id=$1 RETURNING *`, [existing.id, nextStatus, decision === 'approve' ? 100 : 65, decision === 'changes',
+      WHERE id=$1 RETURNING *`, [existing.id, nextStatus, decision === 'approve' ? 100 : 65, decision !== 'approve',
       JSON.stringify([...history, { id: crypto.randomUUID(), version: `v${history.length + 1}`, reviewer: `${req.user.username || 'Client'} (Client)`, decision: decisionLabel, note: note || `Approved by ${req.user.username || 'Client'}.`, timestamp }]),
-      JSON.stringify([...(Array.isArray(existing.timeline) ? existing.timeline : []), { id: crypto.randomUUID(), text: decision === 'approve' ? `${req.user.username || 'Client'} approved deliverable (${existing.taskId}); task marked Completed.` : `${req.user.username || 'Client'} requested changes for ${existing.taskId}: ${note}`, timestamp }])]);
+      JSON.stringify([...(Array.isArray(existing.timeline) ? existing.timeline : []), { id: crypto.randomUUID(), text: decision === 'approve' ? `${req.user.username || 'Client'} approved deliverable (${existing.taskId}); task marked Completed.` : `${req.user.username || 'Client'} ${decision === 'reject' ? 'rejected' : 'requested changes for'} ${existing.taskId}: ${note}`, timestamp }])]);
     const task = mapClientTaskRow(updated.rows[0]);
     recordActivity(req, { module: 'Client Reviews', action: 'client_task_reviewed', entityId: task.id, description: `${req.user.username || 'Client'} marked ${task.id} as ${decisionLabel}.`, oldValue: { status: 'Client Review' }, newValue: { status: task.status, note } });
-    notifyTaskRecipients(task, { type: decision === 'approve' ? 'client_approved' : 'client_changes_requested', title: `Client ${decisionLabel}: ${task.id}`, body: note || `${task.title} was approved by the client.`, module: 'Reviews & Notes', entityId: task.id, targetRoute: 'reviews-reports', excludeUserId: req.user.id, dedupeKey: `client-review:${task.id}:${timestamp}` });
+    notifyTaskRecipients(task, { type: decision === 'approve' ? 'client_approved' : decision === 'reject' ? 'client_rejected' : 'client_changes_requested', title: `Client ${decisionLabel}: ${task.id}`, body: note || `${task.title} was approved by the client.`, module: 'Reviews & Notes', entityId: task.id, targetRoute: 'reviews-reports', excludeUserId: req.user.id, dedupeKey: `client-review:${task.id}:${timestamp}` });
     return res.json({ success: true, task });
   } catch (error) {
     console.error('Client task review error:', error);
