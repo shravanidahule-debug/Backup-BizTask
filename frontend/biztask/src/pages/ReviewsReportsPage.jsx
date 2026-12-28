@@ -422,8 +422,8 @@ export default function ReviewsReportsPage({
         />
         <KpiCard
           title="Daily Reports Submitted"
-          value={summaryMetrics.dailyReportsSubmitted}
-          subtitle={`Out of ${allDailyReports.length} active staff on date`}
+          value={filteredDailyReports.length}
+          subtitle="Reports matching the current filters"
           tone="yellow"
           icon={<IconAttendance className="w-[18px] h-[18px]" />}
           onClick={() => {
@@ -446,7 +446,7 @@ export default function ReviewsReportsPage({
           >
             {[
               { id: 'task-reviews', label: 'Task Reviews', count: allTaskReviews.length },
-              { id: 'daily-reports', label: 'Daily Reports', count: allDailyReports.length },
+              { id: 'daily-reports', label: 'Daily Reports', count: filteredDailyReports.length },
               { id: 'client-feedback', label: 'Client Feedback', count: clientFeedbackList.length },
             ].map((tab) => {
               const active = activeTab === tab.id;

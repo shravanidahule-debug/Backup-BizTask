@@ -39,15 +39,6 @@ const toDateOnly = (val) => {
   return `${y}-${m}-${d}`;
 };
 
-const toIndiaDateOnly = (val) => {
-  if (!val) return null;
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date(val));
-  const value = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
-  return `${value.year}-${value.month}-${value.day}`;
-};
-
 const mapReportRow = (row) => {
   const submittedAt = row.submitted_at ? new Date(row.submitted_at).toISOString() : null;
   return {
@@ -57,7 +48,9 @@ const mapReportRow = (row) => {
   employeeName: row.employee_name,
   department: row.department || '',
   teamName: row.team_name || '',
-  reportDate: toIndiaDateOnly(submittedAt) || toDateOnly(row.report_date),
+  // report_date is written as the submission's India-local calendar date. Keep
+  // it canonical so older rows and timestamps near UTC midnight filter alike.
+  reportDate: toDateOnly(row.report_date),
   completedTasks: Array.isArray(row.completed_tasks) ? row.completed_tasks : [],
   completedActivities: Array.isArray(row.completed_activities) ? row.completed_activities : [],
   workInProgress: row.work_in_progress || '',

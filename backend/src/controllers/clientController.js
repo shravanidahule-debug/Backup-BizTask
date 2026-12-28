@@ -46,16 +46,28 @@ export const listClientRecords = async (req, res) => {
 };
 
 export const receiveGoogleFormsOnboardingResponse = async (req, res) => {
-  const expected = String(
-    process.env.GOOGLE_FORMS_WEBHOOK_SECRET ||
-    process.env.BIZTASK_ONBOARDING_WEBHOOK_SECRET ||
-    '',
-  ).trim();
+  const canonicalSecret = String(process.env.BIZTASK_ONBOARDING_WEBHOOK_SECRET || '').trim();
+  const legacySecret = String(process.env.GOOGLE_FORMS_WEBHOOK_SECRET || '').trim();
+  const expected = canonicalSecret || legacySecret;
+  const configuredFrom = canonicalSecret
+    ? 'BIZTASK_ONBOARDING_WEBHOOK_SECRET'
+    : legacySecret
+      ? 'GOOGLE_FORMS_WEBHOOK_SECRET (legacy fallback)'
+      : 'none';
   const supplied = String(req.get('x-google-forms-secret') || '').trim();
-  if (!expected) return res.status(503).json({ success: false, message: 'Google Forms webhook is not configured.' });
+  if (!expected) {
+    console.error('Google Forms webhook authentication is not configured.', { configuredFrom });
+    return res.status(503).json({ success: false, message: 'Google Forms webhook is not configured.' });
+  }
   const expectedBytes = Buffer.from(expected);
   const suppliedBytes = Buffer.from(supplied);
   if (!supplied || expectedBytes.length !== suppliedBytes.length || !crypto.timingSafeEqual(expectedBytes, suppliedBytes)) {
+    console.warn('Google Forms webhook authentication failed.', {
+      configuredFrom,
+      expectedLength: expectedBytes.length,
+      suppliedLength: suppliedBytes.length,
+      headerPresent: Boolean(supplied),
+    });
     return res.status(401).json({ success: false, message: 'Invalid Google Forms webhook credentials.' });
   }
   try {

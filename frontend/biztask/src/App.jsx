@@ -98,6 +98,13 @@ import TeamTasksPage from './pages/TeamTasksPage';
 
 const PROFILE_VIEW_ID = '__profile__';
 
+function getIndiaSubmissionTime(value) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(value));
+}
+
 function readBackendSession() {
   if (typeof window === 'undefined') return null;
   try {
@@ -623,7 +630,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
         reports.forEach((rep) => {
           nextMap[`${rep.employeeId}_${rep.reportDate}`] = {
             ...rep,
-            submissionTime: rep.submittedAt ? rep.submittedAt.slice(11, 16) : '',
+            submissionTime: getIndiaSubmissionTime(rep.submittedAt),
             reportStatus: rep.status || 'Submitted',
           };
         });
@@ -712,7 +719,7 @@ export default function App({ authenticatedSession = null, onSessionLogout = nul
               reports.forEach((rep) => {
                 nextMap[`${rep.employeeId}_${rep.reportDate}`] = {
                   ...rep,
-                  submissionTime: rep.submittedAt ? rep.submittedAt.slice(11, 16) : '',
+                  submissionTime: getIndiaSubmissionTime(rep.submittedAt),
                   reportStatus: rep.status || 'Submitted',
                 };
               });
