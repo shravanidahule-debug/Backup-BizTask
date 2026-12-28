@@ -112,6 +112,7 @@ function TaskFormDrawerContent({
 }) {
   const [form, setForm] = useState(() => buildInitialForm(editingTask, resolvedLeads));
   const [errors, setErrors] = useState({});
+  const originalStartDate = String(editingTask?.startDate || '').slice(0, 10);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -188,7 +189,10 @@ function TaskFormDrawerContent({
     } else if (!form.teamLeadId) nextErrors.teamLeadId = 'Please assign a Team Lead.';
     if (!form.startDate) nextErrors.startDate = 'Start date is required.';
     if (!form.dueDate) nextErrors.dueDate = 'Due date is required.';
-    if (form.startDate && form.startDate < today) nextErrors.startDate = 'Start date cannot be in the past. Choose today or a future date.';
+    const startDateChanged = !editingTask || form.startDate !== originalStartDate;
+    if (form.startDate && form.startDate < today && startDateChanged) {
+      nextErrors.startDate = 'Start date cannot be in the past. Choose today or a future date.';
+    }
     if (form.dueDate && form.dueDate < today) nextErrors.dueDate = 'Due date cannot be in the past. Choose today or a future date.';
     if (form.startDate && form.dueDate && form.dueDate < form.startDate) {
       nextErrors.dueDate = 'Due date cannot be earlier than the start date.';
@@ -435,9 +439,9 @@ function TaskFormDrawerContent({
                   id="task-start"
                   type="date"
                   value={form.startDate}
-                  min={getLocalToday()}
+                  min={editingTask && originalStartDate && originalStartDate < getLocalToday() ? originalStartDate : getLocalToday()}
                   onChange={(e) => {
-                    if (e.target.value && e.target.value < getLocalToday()) {
+                    if (e.target.value && e.target.value < getLocalToday() && e.target.value !== originalStartDate) {
                       setErrors((p) => ({ ...p, startDate: 'Start date cannot be in the past. Choose today or a future date.' }));
                       return;
                     }

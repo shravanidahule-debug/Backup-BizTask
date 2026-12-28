@@ -25,7 +25,6 @@ import {
 } from '../services/taskService';
 import { buildSubmissionVersions } from '../data/reviewsReportsData';
 import {
-  canSelfApprovePersonalTask,
   getDefaultTaskProgress,
   getTaskAssignedBy,
   isTaskOverdue,
@@ -485,9 +484,8 @@ export default function MyTasksPage({
 
   // Submit / Resubmit Work -> status becomes 'Submitted' (cannot self-approve!)
   const handleSubmitWork = async (task, payload) => {
-    if (!task) return;
-    if (canSelfApprovePersonalTask(task, currentAssignee)) {
-      return;
+    if (!task || !personalTasks.some((personalTask) => personalTask.id === task.id)) {
+      throw new Error('This task is not assigned to your My Tasks list. Refresh the page and try again.');
     }
 
     const nowLabel = formatNowLabel();
@@ -532,7 +530,7 @@ export default function MyTasksPage({
         onTasksChange((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       } catch (err) {
         setFeedbackBanner({ type: 'error', message: err.message || 'Failed to submit work.' });
-        return;
+        throw err;
       }
     } else {
       const nextVersionRecord = {

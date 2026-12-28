@@ -320,6 +320,7 @@ export default function ReviewsReportsPage({
       viewEmployeeId: employeeFilter,
       viewClientId: clientFilter,
       viewStatus: statusFilter,
+      viewDateRangeFilter: dateRangeFilter,
       viewSearch: searchQuery,
     });
     setNotice(`Downloaded ${spec.reportLabel} (${spec.startDate} to ${spec.endDate}).`);

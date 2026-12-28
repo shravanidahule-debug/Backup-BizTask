@@ -51,9 +51,9 @@ function getLocalToday() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-function hasPastTaskDate(task) {
+function hasPastDueDate(task) {
   const today = getLocalToday();
-  return Boolean((task.startDate && task.startDate < today) || (task.dueDate && task.dueDate < today));
+  return Boolean(task.dueDate && task.dueDate < today);
 }
 
 /**
@@ -248,8 +248,8 @@ export default function TeamTasksPage({
 
   // Delegate unassigned task to active employee
   const handleAssignTask = async (task, employee, additionalInstructions) => {
-    if (hasPastTaskDate(task)) {
-      setFeedback({ type: 'error', message: 'A task with a past start or due date cannot be assigned. Update the dates to today or later first.' });
+    if (hasPastDueDate(task)) {
+      setFeedback({ type: 'error', message: 'A task with a past due date cannot be assigned. Ask an administrator to update the deadline first.' });
       return;
     }
     const nowLabel = formatTimestampNow();
@@ -286,8 +286,8 @@ export default function TeamTasksPage({
 
   // Reassign task without creating duplicate record
   const handleConfirmReassign = async (task, nextEmployee, reason) => {
-    if (hasPastTaskDate(task)) {
-      setFeedback({ type: 'error', message: 'A task with a past start or due date cannot be reassigned. Update the dates to today or later first.' });
+    if (hasPastDueDate(task)) {
+      setFeedback({ type: 'error', message: 'A task with a past due date cannot be reassigned. Ask an administrator to update the deadline first.' });
       return;
     }
     const nowLabel = formatTimestampNow();

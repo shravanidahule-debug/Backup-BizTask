@@ -215,7 +215,7 @@ export default function EmployeeSubmissionsPage({
           type: 'error',
           message: err.message || 'Failed to submit deliverable.',
         });
-        return;
+        throw err;
       }
     } else {
       const nextVersionRecord = {
