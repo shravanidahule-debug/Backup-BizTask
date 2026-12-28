@@ -228,8 +228,8 @@ const getTaskScope = (user) => {
 export const uploadTaskDeliverable = async (req, res) => {
   let savedFile = null;
   try {
-    if (req.user?.role !== 'employee') {
-      return res.status(403).json({ success: false, message: 'Only the assigned employee can upload task deliverables.' });
+    if (!['employee', 'team_lead'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only the assigned employee or team lead can upload task deliverables.' });
     }
     const lookup = String(req.params.id || '').trim();
     const deliverableId = String(req.headers['x-deliverable-id'] || '').trim();
@@ -244,10 +244,16 @@ export const uploadTaskDeliverable = async (req, res) => {
     );
     if (!taskRes.rowCount) return res.status(404).json({ success: false, message: 'Task not found or access denied.' });
     const task = taskRes.rows[0];
-    if (!task.isPersonal && (task.employeeId
-      ? String(task.employeeId) !== String(req.user.id)
-      : String(task.assignedEmployee || '').toLowerCase() !== String(req.user.username || '').toLowerCase())) {
-      return res.status(403).json({ success: false, message: 'Only the employee assigned to this task can upload its deliverables.' });
+    const assignedToUser = task.employeeId
+      ? String(task.employeeId) === String(req.user.id)
+      : String(task.assignedEmployee || '').trim().toLowerCase() === String(req.user.username || '').trim().toLowerCase();
+    const teamLeadOwnsTask = req.user.role === 'team_lead' && (
+      String(task.teamLeadId || '') === String(req.user.id) ||
+      (task.isPersonal && String(task.ownerUserId || '') === String(req.user.id))
+    );
+    const personalOwner = task.isPersonal && String(task.ownerUserId || '') === String(req.user.id);
+    if (!assignedToUser && !teamLeadOwnsTask && !personalOwner) {
+      return res.status(403).json({ success: false, message: 'You are not authorized to upload deliverables for this task.' });
     }
     const existingDeliverables = Array.isArray(task.deliverables) ? task.deliverables : [];
     if (existingDeliverables.some((item) => String(item.id) === deliverableId)) {
@@ -694,8 +700,13 @@ export const updateTask = async (req, res) => {
         status: body.status,
         progress: body.progress,
         assignedEmployee: body.assignedEmployee,
+        deliverables: body.deliverables,
+        attachments: body.attachments,
         timeline: body.timeline,
       };
+      if (body.status === 'Submitted' && !['in_progress', 'changes_requested'].includes(existing.status)) {
+        return res.status(409).json({ success: false, message: 'This task is not open for submission.' });
+      }
       if (submittedHistory !== undefined) {
         const currentHistory = Array.isArray(existing.reviewHistory) ? existing.reviewHistory : [];
         if (!Array.isArray(submittedHistory) || submittedHistory.length !== currentHistory.length + 1 ||
@@ -755,6 +766,9 @@ export const updateTask = async (req, res) => {
         if (!ownsTask.rowCount) return res.status(403).json({ success: false, message: 'Employees can update only tasks assigned to them.' });
         body = { status: body.status, progress: body.progress, attachments: body.attachments, deliverables: body.deliverables, timeline: body.timeline };
       }
+      if (body.status === 'Submitted' && !['in_progress', 'changes_requested'].includes(existing.status)) {
+        return res.status(409).json({ success: false, message: 'This task has already been submitted or is not open for submission.' });
+      }
     }
 
     const today = getTaskToday();
@@ -763,6 +777,9 @@ export const updateTask = async (req, res) => {
       if (!isValidDateOnly(String(body[field]))) {
         return res.status(400).json({ success: false, message: `${field === 'startDate' ? 'Start' : 'Due'} date must use YYYY-MM-DD format.` });
       }
+      const unchangedExistingStartDate = field === 'startDate' &&
+        String(body[field]).slice(0, 10) === toIsoDateOnly(existing.startDate);
+      if (unchangedExistingStartDate) continue;
       if (String(body[field]) < today) {
         return res.status(400).json({ success: false, message: taskDateValidationMessage });
       }
@@ -771,8 +788,8 @@ export const updateTask = async (req, res) => {
     const effectiveDueDate = body.dueDate !== undefined && body.dueDate ? body.dueDate : toIsoDateOnly(existing.dueDate);
     const assignmentChanged = body.assignedEmployee !== undefined &&
       String(body.assignedEmployee || '') !== String(existing.assignedEmployee || '');
-    if (assignmentChanged && ((effectiveStartDate && effectiveStartDate < today) || (effectiveDueDate && effectiveDueDate < today))) {
-      return res.status(400).json({ success: false, message: 'A task with a past start or due date cannot be assigned. Update the dates to today or later first.' });
+    if (assignmentChanged && effectiveDueDate && effectiveDueDate < today) {
+      return res.status(400).json({ success: false, message: 'A task with a past due date cannot be assigned. Update the deadline to today or later first.' });
     }
     if (effectiveStartDate && effectiveDueDate && effectiveDueDate < effectiveStartDate) {
       return res.status(400).json({ success: false, message: 'Due date must be on or after start date.' });
@@ -948,6 +965,7 @@ export const updateTask = async (req, res) => {
            "progress" = $25,
            "updatedAt" = NOW()
        WHERE id = $26
+         AND ($27::boolean = FALSE OR status IN ('in_progress', 'changes_requested'))
        RETURNING *`,
       [
         nextTitle,
@@ -976,8 +994,13 @@ export const updateTask = async (req, res) => {
         nextCategory,
         nextProgress,
         existing.id,
+        ['employee', 'team_lead'].includes(req.user?.role) && body.status === 'Submitted',
       ],
     );
+
+    if (!updatedRes.rowCount) {
+      return res.status(409).json({ success: false, message: 'This task has already been submitted or is no longer open for submission.' });
+    }
 
     const updatedTask = mapTaskRow(updatedRes.rows[0]);
 

@@ -31,6 +31,7 @@ export const downloadReviewReport = async (token, spec) => {
     viewEmployeeId: spec.viewEmployeeId || 'all',
     viewClientId: spec.viewClientId || 'all',
     viewStatus: spec.viewStatus || 'all',
+    viewDateRangeFilter: spec.viewDateRangeFilter || 'all',
     viewSearch: spec.viewSearch || '',
   });
   const response = await fetch(`${API_BASE_URL}/reviews/export?${params}`, {

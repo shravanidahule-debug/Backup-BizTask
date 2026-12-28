@@ -51,6 +51,8 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
   const [deliverableLink, setDeliverableLink] = useState('');
   const [attachedFile, setAttachedFile] = useState(null);
   const [errors, setErrors] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const handleFileChange = (event) => {
     const file = event.target.files?.[0];
@@ -80,8 +82,10 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
     event.target.value = '';
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError('');
     const nextErrors = {};
 
     if (!completedWorkDescription.trim()) {
@@ -106,13 +110,20 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
       return;
     }
 
-    onSubmitWork(task, {
-      completedWorkDescription: completedWorkDescription.trim(),
-      submissionNotes: submissionNotes.trim(),
-      deliverableLink: trimmedLink || null,
-      attachedFile,
-      isResubmit,
-    });
+    setIsSubmitting(true);
+    try {
+      await onSubmitWork(task, {
+        completedWorkDescription: completedWorkDescription.trim(),
+        submissionNotes: submissionNotes.trim(),
+        deliverableLink: trimmedLink || null,
+        attachedFile,
+        isResubmit,
+      });
+    } catch (error) {
+      setSubmitError(error?.message || 'Work could not be submitted. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -140,6 +151,7 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close submission modal"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[#E4E1E0] bg-[#F8F8F6] text-[#292929] hover:border-[#292929] cursor-pointer"
           >
@@ -297,6 +309,7 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
           <p className="rounded-[10px] border border-[#E4E1E0] bg-[#F8F8F6] px-3 py-2 text-[11px] text-[#52524E]">
             Your submission is saved and routed to the appropriate reviewer.
           </p>
+          {submitError && <p role="alert" className="rounded-[10px] border border-[#E9B8B8] bg-[#FFF1F1] px-3 py-2 text-[11px] text-[#8E2A2A]">{submitError}</p>}
         </form>
 
         {/* Footer */}
@@ -304,6 +317,7 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             className="h-[36px] rounded-[8px] border border-[#E4E1E0] bg-[#F8F8F6] px-4 text-[12px] font-medium text-[#292929] hover:border-[#292929] cursor-pointer"
           >
             Cancel
@@ -311,9 +325,10 @@ function PersonalWorkSubmissionContent({ task, onClose, onSubmitWork }) {
           <button
             type="submit"
             form="personal-work-submission-form"
-            className="h-[36px] rounded-[8px] bg-[#292929] px-5 text-[12px] font-medium text-white hover:bg-[#3A3A3A] cursor-pointer"
+            disabled={isSubmitting}
+            className="h-[36px] rounded-[8px] bg-[#292929] px-5 text-[12px] font-medium text-white hover:bg-[#3A3A3A] disabled:cursor-wait disabled:opacity-60 cursor-pointer"
           >
-            {isResubmit ? 'Resubmit Work' : 'Submit Work'}
+            {isSubmitting ? 'Submitting…' : isResubmit ? 'Resubmit Work' : 'Submit Work'}
           </button>
         </div>
       </div>

@@ -4,7 +4,7 @@ import 'dotenv/config';
 import { recordActivity } from '../services/activityLogService.js';
 import { notifyAdmins, notifyEmployeeCode, notifyUsersByEmail } from '../services/notificationService.js';
 import pool from '../config/postgres.js';
-import { formatPgDate } from '../utils/orgDateTime.js';
+import { addDaysToDateStr, formatPgDate, getOrgToday } from '../utils/orgDateTime.js';
 let initialized;
 const initializeTable = () => (initialized ||= pool.query(`
   CREATE TABLE IF NOT EXISTS daily_report_reviews (
@@ -188,16 +188,31 @@ const fetchTaskReviewRows = async (filters, user) => {
 
   const result = await pool.query(
     `SELECT t."taskId" AS task_id, t.title, t.department, t.status, t."clientName" AS client, t."clientCode" AS client_code,
-            t."assignedEmployee" AS assignee, t."reviewHistory" AS review_history
+            t."assignedEmployee" AS assignee, t."reviewHistory" AS review_history,
+            t.deliverables, t."teamLeadName" AS reviewer_name, t."updatedAt" AS updated_at
      FROM tasks t WHERE ${clauses.join(' AND ')} ORDER BY t."updatedAt" DESC`,
     params,
   );
   const rows = result.rows.flatMap((task) => {
     const history = Array.isArray(task.review_history) ? task.review_history : [];
-    return history.flatMap((entry) => {
-      const rawDate = entry?.timestamp || entry?.reviewedAt || entry?.date;
+    const deliverables = Array.isArray(task.deliverables) ? task.deliverables : [];
+    const latestDeliverable = deliverables.at(-1) || null;
+    const latestSubmissionDate = parseReviewDate(latestDeliverable?.submittedAt || latestDeliverable?.date)?.date;
+    const taskStatus = String(task.status || '').toLowerCase();
+    const statusLabels = {
+      submitted: 'Submitted',
+      internal_review: 'Pending Internal Review',
+      changes_requested: 'Changes Requested',
+      client_review: 'Client Review',
+      completed: 'Completed',
+    };
+    const makeRow = (entry, rawDate, decision, note, version) => {
       const reviewed = parseReviewDate(rawDate);
-      if (!reviewed || reviewed.date < startDate || reviewed.date > endDate) return [];
+      if (!reviewed || reviewed.date < startDate || reviewed.date > endDate) return null;
+      const today = getOrgToday();
+      const activeFilterDate = latestSubmissionDate || reviewed.date;
+      if (filters.viewDateRangeFilter === '7d' && activeFilterDate < addDaysToDateStr(today, -6)) return null;
+      if (filters.viewDateRangeFilter === '30d' && activeFilterDate < addDaysToDateStr(today, -29)) return null;
       const row = {
         reviewedDate: reviewed.display,
         reviewDateSort: reviewed.date,
@@ -205,26 +220,39 @@ const fetchTaskReviewRows = async (filters, user) => {
         title: task.title || '',
         client: task.client || task.client_code || '—',
         assignee: task.assignee || '—',
-        version: entry.version || entry.versionLabel || '—',
-        reviewer: entry.reviewer || '—',
-        decision: entry.decision || '—',
-        note: entry.note || '',
-        status: String(task.status || '').toLowerCase(),
-      };
-      const statusLabels = {
-        submitted: 'Submitted',
-        internal_review: 'Pending Internal Review',
-        changes_requested: 'Changes Requested',
-        client_review: 'Client Review',
-        completed: 'Completed',
+        version: version || entry?.version || entry?.versionLabel || '—',
+        reviewer: entry?.reviewer || task.reviewer_name || '—',
+        decision: decision || entry?.decision || statusLabels[taskStatus] || task.status || 'Submitted',
+        note: note || entry?.note || '',
+        status: taskStatus,
       };
       const requestedStatus = filters.viewStatus;
-      if (requestedStatus && requestedStatus !== 'all' && (statusLabels[row.status] || task.status) !== requestedStatus) return [];
+      if (requestedStatus && requestedStatus !== 'all' && (statusLabels[taskStatus] || task.status) !== requestedStatus) return null;
       const search = String(filters.viewSearch || '').trim().toLowerCase();
       if (search && ![row.reviewedDate, row.taskId, row.title, row.client, row.assignee, row.version, row.reviewer, row.decision, row.note, task.department]
-        .some((value) => String(value || '').toLowerCase().includes(search))) return [];
-      return [row];
+        .some((value) => String(value || '').toLowerCase().includes(search))) return null;
+      return row;
+    };
+
+    const taskRows = history.flatMap((entry) => {
+      const rawDate = entry?.timestamp || entry?.reviewedAt || entry?.date;
+      const row = makeRow(entry, rawDate, entry?.decision, entry?.note, entry?.version || entry?.versionLabel);
+      return row ? [row] : [];
     });
+    const lastDecision = String(history.at(-1)?.decision || '').toLowerCase();
+    const needsPendingSubmission = ['submitted', 'internal_review', 'client_review'].includes(taskStatus) &&
+      !(taskStatus === 'internal_review' && lastDecision === 'in internal review');
+    if (needsPendingSubmission || (!history.length && latestDeliverable)) {
+      const submitted = makeRow(
+        latestDeliverable,
+        latestDeliverable?.submittedAt || latestDeliverable?.date || task.updated_at,
+        statusLabels[taskStatus] || 'Submitted',
+        latestDeliverable?.submissionNotes || latestDeliverable?.completedWorkDescription || '',
+        latestDeliverable?.version || `v${deliverables.length || 1}`,
+      );
+      if (submitted) taskRows.push(submitted);
+    }
+    return taskRows;
   });
   rows.sort((a, b) => b.reviewDateSort.localeCompare(a.reviewDateSort) || a.taskId.localeCompare(b.taskId));
   return rows;
@@ -262,12 +290,13 @@ const wrapPdfCell = (doc, value, width, fontSize = 7.5) => {
 const renderTaskReviewsPdf = (doc, rows, startDate, endDate) => {
   const counts = {
     total: rows.length,
-    approved: rows.filter((row) => ['approved', 'approved internally'].includes(row.decision.toLowerCase())).length,
+    approved: rows.filter((row) => ['approved', 'approved internally', 'internally approved', 'completed'].includes(row.decision.toLowerCase())).length,
     changes: rows.filter((row) => row.decision.toLowerCase() === 'changes requested').length,
     rejected: rows.filter((row) => row.decision.toLowerCase() === 'rejected').length,
+    pending: rows.filter((row) => ['submitted', 'pending internal review', 'in internal review', 'client review'].includes(row.decision.toLowerCase())).length,
   };
   const columns = [
-    { label: 'Reviewed Date', width: 80.5, key: 'reviewedDate' },
+    { label: 'Submission / Review Date', width: 80.5, key: 'reviewedDate' },
     { label: 'Task ID', width: 44.3, key: 'taskId' },
     { label: 'Title', width: 120.9, key: 'title' },
     { label: 'Client', width: 80.6, key: 'client' },
@@ -293,9 +322,10 @@ const renderTaskReviewsPdf = (doc, rows, startDate, endDate) => {
       ['Approved', counts.approved],
       ['Changes Requested', counts.changes],
       ['Rejected', counts.rejected],
+      ['Pending Reviews', counts.pending],
     ];
     const gap = 8;
-    const cardWidth = (tableWidth - gap * 3) / 4;
+    const cardWidth = (tableWidth - gap * (labels.length - 1)) / labels.length;
     const cardY = 68;
     labels.forEach(([label, count], index) => {
       const x = margin + index * (cardWidth + gap);
@@ -362,6 +392,9 @@ export const exportReviewReport = async (req, res) => {
     const report = taskReviewPdf
       ? await fetchTaskReviewRows({ ...req.query, startDate, endDate, department, teamId, employeeId }, req.user)
       : await fetchExportRows(category, { startDate, endDate, department, teamId, employeeId }, req.user);
+    if (taskReviewPdf && report.length === 0) {
+      return res.status(404).json({ success: false, message: 'No task review records match the selected date range and filters.' });
+    }
     const filename = `${category}-report-${startDate}-to-${endDate}.${format}`;
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     if (format === 'xlsx') {
@@ -401,7 +434,6 @@ export const exportReviewReport = async (req, res) => {
 };
 
 import crypto from 'node:crypto';
-import { getOrgToday } from '../utils/orgDateTime.js';
 
 const mapFeedbackRow = (row) => ({
   id: row.id,
